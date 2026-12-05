@@ -1,6 +1,6 @@
 // ===== عامل الخدمة: يفتح الصفحة حتى بلا إنترنت =====
 // عند تحديث الملفات على GitHub غيّر رقم الإصدار ليُحدَّث الكاش عند المستخدمين
-const VERSION = 'umrah-v2';
+const VERSION = 'umrah-v3';
 const SHELL = [
   './', 'index.html', 'config.js', 'manifest.webmanifest',
   'assets/style.css', 'assets/logo.png', 'assets/icon-192.png',

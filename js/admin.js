@@ -884,21 +884,35 @@ function announceText() {
 }
 
 // أداة معايرة السرعة
-function calibTool() {
+// أداة معايرة السرعة: تجارب من هذا الجهاز + تجارب المشرفين المرسلة من رابط calibrate.html
+async function calibTool(reload = true) {
   const box = $('#calib'), C = A.calib;
+  if (!box) return;
+  if (reload) { try { C.remote = await call('sl_admin_calib'); } catch { C.remote = C.remote || []; } }
+  const remote = C.remote || [];
   const stats = (g) => { const s = [...g].sort((a, b) => a - b), n = s.length; return { min: s[0], mean: s.reduce((a, b) => a + b, 0) / n, med: n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2, p10: s[Math.floor(0.1 * (n - 1))] }; };
-  const all = C.trials.flatMap(t => t.gaps), agg = all.length ? stats(all) : null;
+  const rows = [...remote.map(t => ({ ...t, src: 'link' })), ...C.trials.map((t, i) => ({ ...t, src: 'local', idx: i }))];
+  const all = rows.flatMap(t => t.gaps), agg = all.length ? stats(all) : null;
   const sug = agg ? Math.max(200, Math.round(agg.p10 * 0.8 / 50) * 50) : null;
-  const TAPS = 15;
+  const TAPS = 15, link = new URL('calibrate.html', location.href).href;
+  const msg = `السلام عليكم، نرجو المساعدة في ضبط سرعة عدّاد مسابقة الصلاة على محمد وآل محمد:\nافتح الرابط، واكتب اسمك، واضغط الزر ${TAPS} مرة مع ذكر الصلاة كاملة بسرعتك الطبيعية. تصلني النتيجة تلقائياً.\n${link}`;
   box.innerHTML = `<h2>أداة معايرة السرعة</h2>
-    <p class="small muted">ليجرّب كل مشرف الضغط بسرعته الطبيعية في الذكر (${TAPS} ضغطة، ذكر كامل مع كل ضغطة). نقترح الفاصل الأدنى = 80% من الشريحة الدنيا 10% لكل التجارب.</p>
-    <div class="row" style="margin-bottom:10px"><input class="input" id="cal-name" placeholder="اسم المجرّب" style="max-width:240px;min-height:42px"></div>
+    <div class="card soft" style="margin-bottom:12px"><b>رابط التجربة للمشرفين (بلا تسجيل دخول)</b>
+      <div class="row" style="margin-top:8px"><input class="input small" dir="ltr" value="${esc(link)}" readonly style="flex:1;min-width:220px;min-height:42px">
+      <button class="btn sm" id="cal-copy">نسخ الرابط</button><a class="btn sm gold" id="cal-wa" target="_blank" rel="noopener">إرسال بالواتساب</a></div>
+      <p class="small muted" style="margin:6px 0 0">يفتحه كل مشرف من جواله، ويضغط ${TAPS} مرة مع الذكر كاملاً، فتظهر نتيجته في الجدول أدناه تلقائياً (حدّث الصفحة لرؤية الجديد).</p></div>
+    <p class="small muted">أو جرّب هنا من هذا الجهاز. نقترح الفاصل الأدنى = 80% من الشريحة الدنيا 10% لكل التجارب.</p>
+    <div class="row" style="margin-bottom:10px"><input class="input" id="cal-name" placeholder="اسم المجرّب" style="max-width:240px;min-height:42px"><button class="btn sm ghost" id="cal-refresh">تحديث النتائج</button></div>
     <div class="calib-pad" id="pad">${C.cur ? `${C.cur.taps.length} / ${TAPS}` : 'اضغط هنا مع كل ذكر'}</div>
-    ${C.trials.length ? `<div class="tbl-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>المجرّب</th><th class="n">أقصر فاصل</th><th class="n">المتوسط</th><th class="n">الوسيط</th><th class="n">الشريحة الدنيا 10%</th><th></th></tr></thead>
-      <tbody>${C.trials.map((t, i) => { const s = stats(t.gaps); return `<tr><td>${esc(t.name)}</td><td class="n">${Math.round(s.min)}</td><td class="n">${Math.round(s.mean)}</td><td class="n">${Math.round(s.med)}</td><td class="n">${Math.round(s.p10)}</td><td><button class="btn sm ghost" data-del="${i}">حذف</button></td></tr>`; }).join('')}</tbody>
-      <tfoot><tr><td>الإجمالي (${all.length} فاصل)</td><td class="n">${Math.round(agg.min)}</td><td class="n">${Math.round(agg.mean)}</td><td class="n">${Math.round(agg.med)}</td><td class="n">${Math.round(agg.p10)}</td><td></td></tr></tfoot></table></div>
-      <div class="row" style="margin-top:12px"><span>القيمة المقترحة:</span><input class="input num" id="sug" type="number" step="50" value="${sug}" style="max-width:130px;min-height:42px"><span class="muted small">ms (الحالية ${A.cfg.speed.min_interval_ms})</span>
-      <button class="btn sm" id="adopt">اعتمدها في الإعدادات</button></div>` : ''}`;
+    ${rows.length ? `<div class="tbl-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>المجرّب</th><th>المصدر</th><th class="n">أقصر فاصل</th><th class="n">المتوسط</th><th class="n">الوسيط</th><th class="n">الشريحة الدنيا 10%</th><th></th></tr></thead>
+      <tbody>${rows.map(t => { const s = stats(t.gaps); return `<tr><td>${esc(t.name)}</td><td class="small">${t.src === 'link' ? 'من الرابط · ' + fmtDT(t.at) : 'هذا الجهاز'}</td><td class="n">${Math.round(s.min)}</td><td class="n">${Math.round(s.mean)}</td><td class="n">${Math.round(s.med)}</td><td class="n">${Math.round(s.p10)}</td>
+        <td>${t.src === 'link' ? `<button class="btn sm ghost" data-rdel="${t.id}">حذف</button>` : `<button class="btn sm ghost" data-del="${t.idx}">حذف</button>`}</td></tr>`; }).join('')}</tbody>
+      <tfoot><tr><td colspan="2">الإجمالي (${rows.length} تجربة · ${all.length} فاصل)</td><td class="n">${Math.round(agg.min)}</td><td class="n">${Math.round(agg.mean)}</td><td class="n">${Math.round(agg.med)}</td><td class="n">${Math.round(agg.p10)}</td><td></td></tr></tfoot></table></div>
+      <div class="row" style="margin-top:12px"><span>القيمة المقترحة:</span><input class="input num" id="sug" type="number" step="50" value="${sug}" style="max-width:130px;min-height:42px"><span class="muted small">ms = ${(sug / 1000).toFixed(2)} ثانية (الحالية ${A.cfg.speed.min_interval_ms} ms)</span>
+      <button class="btn sm" id="adopt">اعتمدها في الإعدادات</button>${remote.length ? '<button class="btn sm ghost" id="cal-clear">حذف كل تجارب الرابط</button>' : ''}</div>` : '<p class="small muted" style="margin-top:10px">لا توجد تجارب بعد.</p>'}`;
+  $('#cal-wa', box).href = 'https://wa.me/?text=' + encodeURIComponent(msg);
+  on('#cal-copy', async () => { await navigator.clipboard.writeText(link); toast('نُسخ الرابط', 'ok'); }, box);
+  on('#cal-refresh', () => calibTool(true), box);
   const pad = $('#pad');
   pad.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -907,10 +921,15 @@ function calibTool() {
     pad.textContent = `${C.cur.taps.length} / ${TAPS}`;
     if (C.cur.taps.length >= TAPS) {
       const t = C.cur.taps, gaps = t.slice(1).map((x, i) => x - t[i]);
-      C.trials.push({ name: C.cur.name, gaps }); C.cur = null; pad.classList.add('done'); setTimeout(calibTool, 400);
+      C.trials.push({ name: C.cur.name, gaps }); C.cur = null; pad.classList.add('done'); setTimeout(() => calibTool(false), 400);
     }
   });
-  $$('[data-del]', box).forEach(b => b.onclick = () => { C.trials.splice(Number(b.dataset.del), 1); calibTool(); });
+  $$('[data-del]', box).forEach(b => b.onclick = () => { C.trials.splice(Number(b.dataset.del), 1); calibTool(false); });
+  $$('[data-rdel]', box).forEach(b => b.onclick = guard(b, async () => { await call('sl_admin_calib_delete', { p_id: Number(b.dataset.rdel) }); await calibTool(true); }));
+  on('#cal-clear', async () => {
+    if (!await confirmBox('حذف تجارب الرابط', `حذف كل التجارب المرسلة من الرابط (${remote.length})؟`, true)) return;
+    await call('sl_admin_calib_delete', { p_id: null }); await calibTool(true);
+  }, box);
   on('#adopt', async () => {
     const v = Math.round(Number($('#sug').value) / 50) * 50; if (!(v >= 50)) return toast('قيمة غير صحيحة', 'error');
     const cfg = fullConfig(A.D.config); cfg.speed.min_interval_ms = v;

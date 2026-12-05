@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#3d8f82">
+  <title>معايرة سرعة الذكر</title>
+  <link rel="icon" href="assets/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/style.css">
+  <style>
+    .steps { margin: 0; padding-inline-start: 20px; }
+    .steps li { margin-bottom: 4px; }
+    .tap-count { font-size: 1.1rem; font-weight: 800; color: var(--deep); text-align: center; min-height: 1.6em; }
+    .res { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+    .res > div { background: var(--soft); border-radius: 14px; padding: 10px 4px; }
+    .res b { display: block; font-size: 1.3rem; color: var(--deep); }
+    .res span { font-size: .78rem; color: var(--muted); }
+    .press.done { filter: grayscale(.6); }
+  </style>
+</head>
+<body>
+  <header class="brand">
+    <img class="logo" id="logo" src="assets/logo.png" alt="شعار الحملة">
+    <div class="titles">
+      <h1 id="campaign">حملة الخلف</h1>
+      <p class="sub">معايرة سرعة الذكر — للمشرفين</p>
+    </div>
+  </header>
+  <main class="wrap" id="app"><div class="spinner"></div></main>
+  <script type="module" src="js/calibrate.js"></script>
+</body>
+</html>

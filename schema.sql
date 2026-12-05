@@ -1529,29 +1529,30 @@ begin
     'batches', (select count(*) from sl_batches), 'rounds', (select count(*) from sl_draw_rounds where not is_test),
     'keep_contestants', kc, 'keep_buses', kb, 'keep_settings', ks, 'keep_trips', kt);
 
-  delete from sl_draw_rounds;          -- (مع المؤهلين والفائزين)
-  delete from sl_results_snapshot;
-  delete from sl_overrides;
-  delete from sl_batches;
-  delete from sl_manual_entries;
-  delete from sl_adjustments;
-  delete from sl_daily;
-  delete from sl_trip_totals;
-  delete from sl_sessions;             -- تُلغى كل الجلسات: لا تصل ضغطات قديمة للموسم الجديد
-  delete from sl_rate_limits;
+  delete from sl_draw_rounds where true;          -- (مع المؤهلين والفائزين)
+  delete from sl_results_snapshot where true;
+  delete from sl_overrides where true;
+  delete from sl_batches where true;
+  delete from sl_manual_entries where true;
+  delete from sl_adjustments where true;
+  delete from sl_daily where true;
+  delete from sl_trip_totals where true;
+  delete from sl_sessions where true;             -- تُلغى كل الجلسات: لا تصل ضغطات قديمة للموسم الجديد
+  delete from sl_rate_limits where true;
   delete from sl_contestants where is_test;
   delete from sl_trips where is_test;
   delete from sl_buses where is_test;
-  if kt then delete from sl_trip_members; else delete from sl_trips; end if;
+  if kt then delete from sl_trip_members where true; else delete from sl_trips where true; end if;
   if kc then
     update sl_contestants set app_total = 0, manual_total = 0, manual_pending = 0, adj_total = 0, rejected_total = 0,
       reached_at = null, last_active_at = null, last_sync_at = null, bucket_tokens = 0, bucket_at = null,
       review_status = 'none', flag_reasons = '[]'::jsonb, review_note = null, stats = '{}'::jsonb, status = 'active',
-      pin_hash = null, joined_at = now();
+      pin_hash = null, joined_at = now()
+    where true;
   else
-    delete from sl_contestants;
+    delete from sl_contestants where true;
   end if;
-  if not kb then delete from sl_buses; end if;
+  if not kb then delete from sl_buses where true; end if;
 
   -- الإعدادات: الهوية والشعار تبقى دائماً، والإعلان يُفرّغ
   if ks then
@@ -1563,10 +1564,60 @@ begin
   update sl_settings set value = '{"mode":"draft","paused":false,"paused_at":null,"published":false,"published_at":null,"frozen_at":null}'::jsonb, updated_at = now() where key = 'state';
   update sl_public_cache set data = '{}'::jsonb, computed_at = '-infinity' where id = 1;
 
-  delete from sl_audit_log;
+  delete from sl_audit_log where true;
   perform sl_audit('reset_competition', null, summary, p_opts ->> 'reason');
   return jsonb_build_object('ok', true, 'summary', summary);
 end $$;
+
+-- ===================== معايرة السرعة عبر رابط عام للمشرفين =====================
+-- كل مشرف يجرّب من جواله (calibrate.html)، وتصل فواصله هنا، ويجمعها المشرف في «أدوات ← معايرة السرعة»
+create table if not exists sl_calibration (
+  id bigserial primary key,
+  name text not null,
+  gaps int[] not null,
+  ua text,
+  created_at timestamptz not null default now()
+);
+alter table sl_calibration enable row level security;
+drop policy if exists sl_admin_all on sl_calibration;
+create policy sl_admin_all on sl_calibration for all to authenticated using (sl_is_admin()) with check (sl_is_admin());
+revoke all on sl_calibration from anon;
+
+create or replace function sl_calib_submit(p_name text, p_gaps jsonb, p_ua text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare g int[];
+begin
+  if length(btrim(coalesce(p_name, ''))) < 2 then return jsonb_build_object('error', 'name_required'); end if;
+  if not sl_rate_ok('cal:ip:' || sl_client_ip(), 30, interval '1 hour') then return jsonb_build_object('error', 'rate_limited'); end if;
+  -- نقبل فواصل معقولة فقط (بين 0.1 و 10 ثوانٍ) وحداً أقصى 60 فاصلاً
+  if jsonb_typeof(p_gaps) <> 'array' then return jsonb_build_object('error', 'bad_count'); end if;
+  select array_agg(x) into g from (
+    select round(v::numeric)::int x from jsonb_array_elements_text(p_gaps) v
+    where v ~ '^\d+(\.\d+)?$' and v::numeric between 100 and 10000 limit 60) y;
+  if coalesce(array_length(g, 1), 0) < 5 then return jsonb_build_object('error', 'bad_count'); end if;
+  insert into sl_calibration(name, gaps, ua) values (left(btrim(p_name), 60), g, left(p_ua, 200));
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function sl_admin_calib() returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform sl_admin_email();
+  return coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'gaps', to_jsonb(gaps), 'at', created_at) order by id) from sl_calibration), '[]'::jsonb);
+end $$;
+
+-- p_id = null يحذف كل التجارب
+create or replace function sl_admin_calib_delete(p_id bigint default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform sl_admin_email();
+  delete from sl_calibration where p_id is null or id = p_id;
+  return jsonb_build_object('ok', true);
+end $$;
+
+revoke all on function sl_calib_submit(text, jsonb, text), sl_admin_calib(), sl_admin_calib_delete(bigint) from public, anon, authenticated;
+grant execute on function sl_calib_submit(text, jsonb, text) to anon, authenticated;
+grant execute on function sl_admin_calib(), sl_admin_calib_delete(bigint) to authenticated;
 
 -- ===================== الأمان: RLS والصلاحيات =====================
 
