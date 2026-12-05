@@ -674,8 +674,8 @@ function vReview(el) {
 // ================= السحب =================
 function rulesSummary() {
   const d = A.cfg.draw, out = [];
-  out.push(d.shares_enabled ? `نظام الأسهم: في سحب الرحلة كل ${fmt(d.trip_share_value)} صلاة = سهم، وفي السحب الكبير كل ${fmt(d.share_value)} صلاة = سهم${d.max_shares > 0 ? ` (حد أقصى ${d.max_shares} أسهم)` : ''}` : 'بدون أسهم: لكل مؤهل فرصة واحدة');
-  out.push('سحب الرحلة يحسب ما ذكره المعتمر في تلك الرحلة فقط، والسحب الكبير يحسب مجموعه في كل رحلاته');
+  out.push(d.shares_enabled ? `نظام الأسهم: في سحب الرحلة كل ${fmt(d.trip_share_value)} صلاة = سهم${d.grand_enabled ? `، وفي السحب الكبير كل ${fmt(d.share_value)} صلاة = سهم` : ''}${d.max_shares > 0 ? ` (حد أقصى ${d.max_shares} أسهم)` : ''}` : 'بدون أسهم: لكل مؤهل فرصة واحدة');
+  out.push(d.grand_enabled ? 'سحب الرحلة يحسب ما ذكره المعتمر في تلك الرحلة فقط، والسحب الكبير يحسب مجموعه في كل رحلاته' : 'السحب لكل رحلة فقط، ويحسب ما ذكره المعتمر في تلك الرحلة (السحب الكبير معطّل من الإعدادات)');
   if (d.min_total.on) out.push(`حد أدنى للإجمالي ${fmt(d.min_total.value)}`);
   if (d.active_days.on) out.push(`أيام نشطة ≥ ${d.active_days.days} (اليوم النشط ≥ ${fmt(d.active_days.day_min)})`);
   if (d.exclude_flagged) out.push('استبعاد الموسومين للمراجعة');
@@ -696,11 +696,11 @@ function vDraw(el) {
       <p class="small muted">هذا الإعلان النهائي للموسم كله. أما فائزو كل رحلة فتنشرهم من بطاقة الجولة أدناه دون إيقاف المسابقة.</p>
       ${snap ? `<p class="small muted">آخر تجميد: ${fmtDT(snap.created_at)}</p><div class="grid2">${Object.entries(snap.data.lists).map(([k, l]) => `<div><h3>${titles[k]}</h3><ol class="small" style="margin:0;padding-inline-start:20px">${l.map(e => `<li>${esc(e.name)} <span class="muted">— ${esc(e.bus || '')} · ${fmt(e.total)}</span></li>`).join('') || '<li class="muted">لا يوجد</li>'}</ol></div>`).join('')}</div>` : ''}
     </div>
-    <div class="card"><h2>ب) السحب: جوائز كل رحلة، والسحب الكبير على العمرة</h2>
+    <div class="card"><h2>ب) السحب: جوائز كل رحلة${A.cfg.draw.grand_enabled ? '، والسحب الكبير على العمرة' : ''}</h2>
       <div class="row between"><b>شروط السحب الحالية</b><button class="btn sm ghost no-print" id="edit-rules">تعديل الشروط</button></div>
       <ul class="small" style="margin:6px 0 14px">${rulesSummary().map(x => `<li>${x}</li>`).join('')}</ul>
       <form id="f-round" class="no-print"><div class="form-grid">
-        <label class="field"><span>نوع السحب</span><select class="input" id="r-scope">${X.trips.map(t => `<option value="${t.id}">سحب ${esc(t.name)} (معتمرو الرحلة)</option>`).join('')}<option value="grand">السحب الكبير على العمرة (كل المشاركين)</option></select></label>
+        <label class="field"><span>نوع السحب</span><select class="input" id="r-scope">${X.trips.map(t => `<option value="${t.id}">سحب ${esc(t.name)} (معتمرو الرحلة)</option>`).join('')}${A.cfg.draw.grand_enabled || !X.trips.length ? '<option value="grand">السحب الكبير على العمرة (كل المشاركين)</option>' : ''}</select></label>
         <label class="field"><span>اسم الجولة</span><input class="input" id="r-name" required></label>
         <label class="field"><span>عدد الفائزين</span><input class="input" id="r-count" type="number" min="1" value="3" required></label>
         <label class="field"><span>الجنس</span><select class="input" id="r-g"><option value="all">الكل</option><option value="m">رجال فقط</option><option value="f">نساء فقط</option></select></label></div>
@@ -723,6 +723,7 @@ function vDraw(el) {
     $('#r-excl').checked = !!t;           // السحب الكبير يشمل من فاز في الرحلات
     A.preview = null; showPreview();
   };
+  if (scopeSel.selectedIndex < 0) scopeSel.selectedIndex = 0;
   scopeSel.onchange = setScope; setScope();
   const params = () => ({ name: $('#r-name').value.trim(), count: Math.trunc(Number($('#r-count').value)), g: $('#r-g').value,
     trip: scopeSel.value === 'grand' ? null : Number(scopeSel.value), excl: $('#r-excl').checked });
@@ -985,7 +986,7 @@ function vSettings(el) {
       <div class="form-grid">${N('display.campaign_goal', 'هدف الحملة (0 = بلا هدف)')}</div>${AR('display.announcement', 'إعلان المشرف (يظهر كبطاقة للجميع)', { ph: 'مثال: الباص 3 متصدر!' })}${AR('display.rules_text', 'شروط المسابقة والسحب')}
       <p class="small muted">لا يُعرض ترتيب الأفراد ولا أرقام الجوال لأي متسابق.</p>`)}
     ${sec('draw', 'النتائج وشروط السحب', `<div class="form-grid">${N('results.top_n', 'عدد الأكثر ذكراً المعلن (N)', { min: 1 })}${S('results.scope', 'نطاق الإعلان', [['overall', 'عموماً'], ['gender', 'لكل جنس'], ['both', 'الاثنين معاً']])}</div><hr style="border:none;border-top:1px solid var(--line)">
-      ${B('draw.shares_enabled', 'نظام الأسهم (إن أوقفته فلكل مؤهل فرصة واحدة)')}<div class="form-grid">${N('draw.trip_share_value', 'قيمة السهم في سحب الرحلة (صلاة)', { min: 1 })}${N('draw.share_value', 'قيمة السهم في السحب الكبير (صلاة)', { min: 1 })}${N('draw.max_shares', 'أقصى عدد أسهم للفرد (0 = بلا سقف)')}</div>
+      ${B('draw.grand_enabled', 'سحب كبير في نهاية الموسم من كل المشاركين (إن أوقفته فالسحب لكل رحلة فقط)')}${B('draw.shares_enabled', 'نظام الأسهم (إن أوقفته فلكل مؤهل فرصة واحدة)')}<div class="form-grid">${N('draw.trip_share_value', 'قيمة السهم في سحب الرحلة (صلاة)', { min: 1 })}${N('draw.share_value', 'قيمة السهم في السحب الكبير (صلاة)', { min: 1 })}${N('draw.max_shares', 'أقصى عدد أسهم للفرد (0 = بلا سقف)')}</div>
       ${B('draw.min_total.on', '1. حد أدنى للإجمالي')}<div class="form-grid">${N('draw.min_total.value', 'الحد الأدنى')}</div>
       ${B('draw.active_days.on', '2. حد أدنى لعدد الأيام النشطة')}<div class="form-grid">${N('draw.active_days.days', 'عدد الأيام', { min: 1 })}${N('draw.active_days.day_min', 'اليوم النشط = أنجز فيه على الأقل', { min: 1 })}</div>
       ${B('draw.exclude_flagged', '3. استبعاد الموسومين للمراجعة حتى تُحسم حالتهم')}${B('draw.exclude_inactive', '4. استبعاد المنسحبين والمستبعدين')}<p class="small muted" style="margin:4px 0">5. استبعاد من فاز سابقاً: يُحدَّد لكل جولة عند تنفيذ السحب (مفعّل لسحب الرحلات، ومعطّل للسحب الكبير).</p>

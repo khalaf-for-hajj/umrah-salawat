@@ -12,7 +12,7 @@ export const DEFAULT_CONFIG = {
   display: { show_bus_ranking: false, show_gender: false, show_shares: true, campaign_goal: 0, announcement: '', rules_text: '', withdrawn_in_total: true },
   results: { top_n: 10, scope: 'both' },
   draw: {
-    shares_enabled: true, share_value: 1000, trip_share_value: 1000, max_shares: 0,
+    shares_enabled: true, grand_enabled: false, share_value: 1000, trip_share_value: 1000, max_shares: 0,
     min_total: { on: false, value: 1000 },
     active_days: { on: false, days: 2, day_min: 100 },
     exclude_flagged: true, exclude_inactive: true, exclude_prev_winners: true,

@@ -311,7 +311,7 @@ function statusBanner(ph) {
   if (st.paused) return `<div class="banner wait">المسابقة متوقفة مؤقتاً، وضغطاتك المحفوظة ستُرسل تلقائياً.</div>`;
   if (ph.current) return '';
   if (ph.next) return `<div class="banner wait">تنطلق رحلتك «${esc(ph.next.name)}» بعد<span class="count num" id="countdown">--:--:--</span></div>`;
-  if (ph.last) return `<div class="banner end">انتهت رحلتك «${esc(ph.last.name)}»، تقبّل الله منكم. صلواتك محفوظة وتدخل السحب الكبير على العمرة في نهاية الموسم.</div>`;
+  if (ph.last) return `<div class="banner end">انتهت رحلتك «${esc(ph.last.name)}»، تقبّل الله منكم. صلواتك محفوظة${S.cfg.draw.grand_enabled ? ' وتدخل السحب الكبير على العمرة في نهاية الموسم' : ''}.</div>`;
   return `<div class="banner wait">لست مسجلاً في رحلة بعد.</div>`;
 }
 
@@ -349,13 +349,13 @@ function buildMain(a, me) {
       </div>
       <div class="small muted" id="rejnote" style="margin-top:8px"></div>
     </div>
-    ${d.show_shares && cfg.draw.shares_enabled ? `<div class="card"><h3>أسهمي في السحب</h3>
+    ${d.show_shares && cfg.draw.shares_enabled && (ph.focus || cfg.draw.grand_enabled) ? `<div class="card"><h3>${cfg.draw.grand_enabled ? 'أسهمي في السحب' : 'أسهمي في سحب رحلتي'}</h3>
       ${ph.focus ? `<div class="row between"><span>سحب رحلتي <span class="muted small">(${esc(ph.focus.name)})</span></span><b class="num" style="font-size:1.5rem;color:var(--deep)" id="n-tshares">0</b></div>
       <div class="progress" style="margin-top:6px"><i id="p-tshare"></i></div>
       <div class="small muted" id="n-tnext" style="margin:4px 0 12px"></div>` : ''}
-      <div class="row between"><span>السحب الكبير على العمرة</span><b class="num" style="font-size:1.5rem;color:var(--deep)" id="n-shares">0</b></div>
+      ${cfg.draw.grand_enabled ? `<div class="row between"><span>السحب الكبير على العمرة</span><b class="num" style="font-size:1.5rem;color:var(--deep)" id="n-shares">0</b></div>
       <div class="progress" style="margin-top:6px"><i id="p-share"></i></div>
-      <div class="small muted" id="n-next" style="margin-top:4px"></div></div>` : ''}
+      <div class="small muted" id="n-next" style="margin-top:4px"></div>` : ''}</div>` : ''}
     ${cfg.manual.enabled && ph.open ? manualCard(me) : ''}
     ${d.show_bus_ranking ? busCard(ph) : ''}
     ${d.show_gender ? genderCard(ph) : ''}
