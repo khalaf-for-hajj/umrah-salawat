@@ -1,6 +1,6 @@
 /* ===== لوحة المشرف ===== */
 body.admin { font-size: 15px; }
-.admin .wrap { max-width: 1180px; }
+.admin .wrap { max-width: min(1680px, 100%); padding-inline: 18px; }
 .admin .brand .logo { height: 66px; }
 .tabs {
   position: sticky; top: 0; z-index: 20; display: flex; gap: 4px; overflow-x: auto; padding: 8px 12px;
@@ -25,7 +25,13 @@ body.admin { font-size: 15px; }
 
 .tbl-wrap { overflow-x: auto; border-radius: 12px; border: 1px solid var(--line); background: #fff; }
 table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
-.tbl th, .tbl td { padding: 8px 10px; text-align: right; border-bottom: 1px solid #f0ead9; white-space: nowrap; }
+.tbl th, .tbl td { padding: 7px 9px; text-align: right; border-bottom: 1px solid #f0ead9; white-space: nowrap; }
+.tbl td.tags-cell { white-space: normal; min-width: 120px; }
+.tbl td.tags-cell .tag { margin: 1px 0; }
+/* شريط تمرير أفقي واضح للجداول العريضة */
+.tbl-wrap { scrollbar-width: thin; scrollbar-color: var(--gold) transparent; }
+.tbl-wrap::-webkit-scrollbar { height: 10px; width: 10px; }
+.tbl-wrap::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--gold) 70%, #fff); border-radius: 99px; }
 .tbl th { background: var(--soft); color: var(--deep); font-weight: 700; position: sticky; top: 0; cursor: default; }
 .tbl th.sort { cursor: pointer; }
 .tbl th.sort::after { content: " ⇅"; opacity: .35; }

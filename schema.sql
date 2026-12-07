@@ -1723,6 +1723,37 @@ revoke all on function sl_admin_media_link(boolean), sl_media_stats(text) from p
 grant execute on function sl_media_stats(text) to anon, authenticated;
 grant execute on function sl_admin_media_link(boolean) to authenticated;
 
+-- معايرة السرعة من مشاركة المعتمرين الفعلية: لكل معتمر «أسرع فاصل طبيعي» (وسيط أقصر فاصل في دفعاته) ومتوسط فواصله
+create or replace function sl_admin_calib_live(p_trip bigint default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare cfg jsonb := sl_cfg(); res jsonb;
+begin
+  perform sl_admin_email();
+  with b as (
+    select bt.contestant_id cid, sl_jn(bt.client_stats, 'n') n, sl_jn(bt.client_stats, 'min') mn, sl_jn(bt.client_stats, 'avg') av,
+           bt.accepted, case when bt.reason = 'speed' then bt.rejected else 0 end rej
+    from sl_batches bt join sl_contestants c on c.id = bt.contestant_id
+    where not c.is_test and (p_trip is null or bt.trip_id = p_trip)
+  ), per as (
+    select cid,
+      coalesce(sum(n) filter (where n > 0), 0) gaps,
+      percentile_cont(0.5) within group (order by mn) filter (where n >= 5 and mn >= 50) fast,
+      sum(av * n) filter (where n >= 5 and av is not null) / nullif(sum(n) filter (where n >= 5 and av is not null), 0) avg_gap,
+      sum(accepted) acc, sum(rej) rej
+    from b group by cid
+  )
+  select jsonb_build_object(
+    'interval', sl_num(cfg, '{speed,min_interval_ms}', 1500),
+    'totals', (select jsonb_build_object('acc', coalesce(sum(acc), 0), 'rej', coalesce(sum(rej), 0), 'people', count(*)) from per),
+    'contestants', coalesce((select jsonb_agg(jsonb_build_object('id', p.cid, 'name', c.name, 'gender', c.gender, 'gaps', p.gaps,
+                     'fast', round(p.fast::numeric), 'avg', round(p.avg_gap), 'acc', p.acc, 'rej', p.rej) order by p.fast)
+                   from per p join sl_contestants c on c.id = p.cid where p.fast is not null), '[]'::jsonb)
+  ) into res;
+  return res;
+end $$;
+revoke all on function sl_admin_calib_live(bigint) from public, anon, authenticated;
+grant execute on function sl_admin_calib_live(bigint) to authenticated;
+
 -- ===================== الأمان: RLS والصلاحيات =====================
 
 do $$

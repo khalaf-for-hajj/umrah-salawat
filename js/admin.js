@@ -441,7 +441,7 @@ function vPeople(el) {
     const r = filtered();
     $('#rows').innerHTML = r.map(c => `<tr class="click ${c.status !== 'active' ? 'dim' : ''}" data-c="${c.id}"><td><b>${esc(c.name)}</b></td><td dir="ltr" style="text-align:right">${esc(displayPhone(c.phone))}</td><td>${GENDER[c.gender]}</td><td>${esc(c.bus)}</td><td class="small">${esc(c.tripNames)}</td>
       <td class="n">${fmt(c.today)}</td><td class="n"><b>${fmt(c.total)}</b></td><td class="n">${fmt(c.app_total)}</td><td class="n">${fmt(c.manual_total)}${c.manual_pending ? ` <span class="tag amber">+${fmt(c.manual_pending)}</span>` : ''}</td><td class="n">${fmt(c.shares)}</td>
-      <td class="small">${c.last_sync_at ? fmtDT(c.last_sync_at) : '—'}</td><td>${tags(c)}</td></tr>`).join('') || `<tr><td colspan="12" class="muted center">لا نتائج</td></tr>`;
+      <td class="small">${c.last_sync_at ? fmtDT(c.last_sync_at) : '—'}</td><td class="tags-cell">${tags(c)}</td></tr>`).join('') || `<tr><td colspan="12" class="muted center">لا نتائج</td></tr>`;
     $$('[data-c]', el).forEach(tr => tr.onclick = () => openContestant(tr.dataset.c));
   };
   draw();
@@ -874,7 +874,8 @@ function vTools(el) {
     <div class="row"><input class="input small" dir="ltr" id="media-link" readonly placeholder="اضغط «إنشاء الرابط»" style="flex:1;min-width:220px;min-height:42px">
     <button class="btn sm" id="media-get">إنشاء الرابط</button><button class="btn sm ghost" id="media-copy">نسخ</button><a class="btn sm gold" id="media-wa" target="_blank" rel="noopener">إرسال بالواتساب</a><button class="btn sm ghost" id="media-regen">تغيير الرابط</button></div>
     <p class="small muted" style="margin:6px 0 0">«تغيير الرابط» يُبطل الرابط القديم فوراً (إن وصل لغير المسؤول).</p></div>
-  <div class="card" id="calib"></div>`;
+  <div class="card" id="calib"></div>
+  <div class="card" id="calib-live"></div>`;
   loadScript(QR_URL, 'qrcode').then(qrcode => { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('#qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); }).catch(() => { $('#qr').textContent = 'QR يحتاج إنترنت'; });
   on('#copy-link', async () => { await navigator.clipboard.writeText(url); toast('نُسخ الرابط', 'ok'); }, el);
   on('#dl-qr', async () => {
@@ -896,6 +897,7 @@ function vTools(el) {
     await act('sl_admin_delete_test', {}, 'حُذفت بيانات التجربة'); if (A.test) setTest(false);
   }, el);
   calibTool();
+  calibLive();
   const mediaUrl = (k) => new URL('media.html', location.href).href + '#k=' + k;
   const setMedia = (k) => { const u = mediaUrl(k); $('#media-link').value = u; $('#media-wa').href = 'https://wa.me/?text=' + encodeURIComponent('رابط إحصائيات مسابقة الصلوات المحمدية (للمسؤول الإعلامي):\n' + u); };
   call('sl_admin_media_link', { p_regen: false }).then(r => { if (r && r.token) setMedia(r.token); }).catch(() => { });
@@ -969,6 +971,53 @@ async function calibTool(reload = true) {
     const v = Math.round(Number($('#sug').value) / 50) * 50; if (!(v >= 50)) return toast('قيمة غير صحيحة', 'error');
     const cfg = fullConfig(A.D.config); cfg.speed.min_interval_ms = v;
     await act('sl_admin_save_config', { p_config: cfg }, `اعتُمد الفاصل الأدنى ${v} ms`);
+  }, box);
+}
+
+// معايرة السرعة من مشاركة المعتمرين الفعلية (من إحصاءات فواصل ضغطاتهم في التطبيق)
+async function calibLive() {
+  const box = $('#calib-live'); if (!box) return;
+  box.innerHTML = '<h2>معايرة السرعة من مشاركة المعتمرين</h2><div class="spinner"></div>';
+  let r;
+  try { r = await call('sl_admin_calib_live', { p_trip: A.trip ? Number(A.trip) : null }); }
+  catch (e) { box.innerHTML = `<h2>معايرة السرعة من مشاركة المعتمرين</h2><p class="small muted">تحتاج تشغيل ملف التحديث update-v5-umrah.sql في Supabase. (${esc(errMsg(e))})</p>`; return; }
+  const cs = r.contestants || [], iv = Number(r.interval) || 1500;
+  const q = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))]; };
+  const fast = cs.map(c => Number(c.fast)).filter(Boolean), avg = cs.map(c => Number(c.avg)).filter(Boolean);
+  const p10 = q(fast, 0.1), med = q(fast, 0.5), medAvg = q(avg, 0.5);
+  const sug = p10 ? Math.max(200, Math.round(p10 * 0.8 / 50) * 50) : null;
+  const atLimit = cs.filter(c => Number(c.fast) <= iv * 1.1).length;
+  const t = r.totals || { acc: 0, rej: 0 }, rejPct = t.acc + t.rej ? (t.rej * 100 / (t.acc + t.rej)) : 0;
+  const scope = A.X.T ? `«${esc(A.X.T.name)}»` : 'الموسم كاملاً';
+  box.innerHTML = `<h2>معايرة السرعة من مشاركة المعتمرين</h2>
+    <p class="small muted">تُحسب تلقائياً من فواصل ضغطات المعتمرين الفعلية في ${scope}. «أسرع فاصل طبيعي» لكل معتمر = وسيط أقصر فاصل في دفعاته (لا يتأثر بضغطة عابرة). الضغطات الأسرع من الحد الحالي (${iv} ms) لا تُرصد أصلاً، فإن كان كثيرون قريبين منه فقد يكون الحد مرتفعاً.</p>
+    ${cs.length ? `<div class="tiles">
+      <div class="tile"><b>${fmt(cs.length)}</b><span>معتمر لديهم بيانات كافية</span></div>
+      <div class="tile"><b>${med ? (med / 1000).toFixed(2) : '—'}</b><span>الوسيط لأسرع فاصل (ثانية)</span></div>
+      <div class="tile"><b>${p10 ? (p10 / 1000).toFixed(2) : '—'}</b><span>الشريحة الأسرع 10% (ثانية)</span></div>
+      <div class="tile"><b>${medAvg ? (medAvg / 1000).toFixed(2) : '—'}</b><span>متوسط الفاصل (الوسيط، ثانية)</span></div>
+      <div class="tile ${atLimit / cs.length > 0.15 ? 'alert' : ''}"><b>${fmt(atLimit)}</b><span>قريبون من الحد الحالي (≤ ${Math.round(iv * 1.1)} ms)</span></div>
+      <div class="tile ${rejPct > 5 ? 'alert' : ''}"><b>${rejPct.toFixed(1)}%</b><span>نسبة الضغطات المرفوضة على الخادم</span></div></div>
+    <div class="row" style="margin-bottom:12px"><span>القيمة المقترحة من المعتمرين:</span><input class="input num" id="live-sug" type="number" step="50" value="${sug}" style="max-width:130px;min-height:42px">
+      <span class="muted small">ms = ${(sug / 1000).toFixed(2)} ثانية (80% من الشريحة الأسرع 10%) · الحالية ${iv} ms</span><button class="btn sm" id="live-adopt">اعتمدها في الإعدادات</button>
+      <button class="btn sm ghost" id="live-x">تصدير Excel</button><button class="btn sm ghost" id="live-refresh">تحديث</button></div>
+    <h3>أفضل المعايير المسجلة (الأسرع أولاً)</h3>
+    <div class="tbl-wrap" style="max-height:420px"><table class="tbl"><thead><tr><th>#</th><th>المعتمر</th><th class="n">فواصل مرصودة</th><th class="n">أسرع فاصل طبيعي (ms)</th><th class="n">متوسط الفاصل (ms)</th><th class="n">مقبولة</th><th class="n">مرفوضة</th></tr></thead>
+    <tbody>${cs.map((c, i) => `<tr class="click" data-c="${c.id}"><td>${i + 1}</td><td>${esc(c.name)}</td><td class="n">${fmt(c.gaps)}</td><td class="n"><b>${fmt(c.fast)}</b></td><td class="n">${fmt(c.avg)}</td><td class="n">${fmt(c.acc)}</td><td class="n">${c.rej ? `<b style="color:var(--danger)">${fmt(c.rej)}</b>` : 0}</td></tr>`).join('')}</tbody></table></div>`
+    : '<p class="muted">لا توجد بيانات كافية بعد. تظهر النتائج بعد أن يضغط المعتمرون عدة دفعات.</p>'}`;
+  $$('[data-c]', box).forEach(tr => tr.onclick = () => openContestant(tr.dataset.c));
+  on('#live-refresh', calibLive, box);
+  on('#live-adopt', async () => {
+    const v = Math.round(Number($('#live-sug').value) / 50) * 50; if (!(v >= 50)) return toast('قيمة غير صحيحة', 'error');
+    if (!await confirmBox('اعتماد الفاصل الأدنى', `تغيير الفاصل الأدنى من ${iv} إلى ${v} ms (${(v / 1000).toFixed(2)} ثانية)؟ يُطبَّق فوراً على كل المعتمرين.`)) return;
+    const cfg = fullConfig(A.D.config); cfg.speed.min_interval_ms = v;
+    await act('sl_admin_save_config', { p_config: cfg }, `اعتُمد الفاصل الأدنى ${v} ms`);
+  }, box);
+  on('#live-x', async () => {
+    const XLSX = await loadScript(XLSX_URL, 'XLSX'), wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(cs.map((c, i) => ({ '#': i + 1, 'المعتمر': c.name, 'فواصل مرصودة': c.gaps, 'أسرع فاصل طبيعي (ms)': c.fast, 'متوسط الفاصل (ms)': c.avg, 'مقبولة': c.acc, 'مرفوضة': c.rej })));
+    XLSX.utils.book_append_sheet(wb, ws, 'معايرة المعتمرين'); wb.Workbook = { Views: [{ RTL: true }] };
+    XLSX.writeFile(wb, `umrah-calibration-${A.X.today}.xlsx`);
   }, box);
 }
 
