@@ -657,13 +657,34 @@ function vReview(el) {
       ${pend.length ? `<div class="row no-print" style="margin-bottom:8px"><button class="btn sm" id="ap-all">اعتماد الكل</button></div>` : ''}
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>الوقت</th><th>المتسابق</th><th>اليوم</th><th class="n">العدد</th><th></th></tr></thead>
       <tbody>${pend.map(m => `<tr><td class="small">${fmtDT(m.created_at)}</td><td>${esc(nm(m.contestant_id))}</td><td class="small">${m.day_date}</td><td class="n"><b>${fmt(m.count)}</b></td><td><button class="btn sm" data-ap="${m.id}">اعتماد</button> <button class="btn sm ghost" data-rj="${m.id}">رفض</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا يوجد</td></tr>'}</tbody></table></div></div>
-    <div class="card"><h2>سجل الإضافات اليدوية</h2><div class="tbl-wrap" style="max-height:380px"><table class="tbl"><thead><tr><th>الوقت</th><th>المتسابق</th><th class="n">العدد</th><th>الحالة</th><th>بواسطة</th><th></th></tr></thead>
-      <tbody>${man.filter(m => m.status !== 'pending').map(m => `<tr><td class="small">${fmtDT(m.created_at)}</td><td>${esc(nm(m.contestant_id))}</td><td class="n">${fmt(m.count)}</td><td><span class="tag">${MSTATUS[m.status]}</span></td><td class="small">${esc(m.decided_by || '')}</td><td>${m.status === 'approved' ? `<button class="btn sm ghost" data-rv="${m.id}">تراجع</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">لا يوجد</td></tr>'}</tbody></table></div></div>
+    <div class="card"><div class="row between"><h2 style="margin:0">سجل الإضافات اليدوية — كامل منذ بداية المسابقة</h2>
+      <div class="row no-print"><input class="input" id="mlog-q" placeholder="بحث بالاسم" style="width:200px;min-height:38px;padding:4px 10px">
+      <select class="input" id="mlog-st" style="width:auto;min-height:38px;padding:4px 10px"><option value="">كل الحالات</option>${Object.entries(MSTATUS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
+      <button class="btn sm ghost" id="mlog-x">تصدير Excel</button></div></div>
+      <p class="small muted" id="mlog-sum" style="margin:6px 0"></p>
+      <div class="tbl-wrap" style="max-height:520px"><table class="tbl"><thead><tr><th>#</th><th>الوقت</th><th>المتسابق</th><th>الباص</th><th>الرحلة</th><th>اليوم</th><th class="n">العدد</th><th>الحالة</th><th>بواسطة</th><th></th></tr></thead>
+      <tbody id="mlog"></tbody></table></div></div>
     ${decided.length ? `<div class="card"><h2>قرارات سابقة</h2><ul class="list">${decided.map(c => `<li><span>${esc(c.name)} — <span class="tag blue">${REVIEW[c.review_status]}</span> <span class="small muted">${esc(c.review_note || '')}</span></span><button class="btn sm ghost" data-c="${c.id}">فتح</button></li>`).join('')}</ul></div>` : ''}`;
+  // جدول السجل مع البحث
+  const mrow = (m) => { const c = X.byId[m.contestant_id] || (A.D.contestants.find(x => x.id === m.contestant_id) || {}); const t = X.tripById[m.trip_id];
+    return { m, name: c.name || '—', bus: (X.buses[c.bus_id] || {}).name || '', trip: t ? t.name : '' }; };
+  const drawLog = () => {
+    const q = toLatinDigits($('#mlog-q').value).trim(), stf = $('#mlog-st').value;
+    const rows = man.map(mrow).filter(r => (!q || r.name.includes(q)) && (!stf || r.m.status === stf)).sort((a, b) => a.m.created_at < b.m.created_at ? 1 : -1);
+    A.mlogRows = rows;
+    $('#mlog-sum').textContent = `${fmt(rows.length)} إضافة · المجموع ${fmt(rows.reduce((a, r) => a + r.m.count, 0))} · المعتمد ${fmt(rows.filter(r => r.m.status === 'approved').reduce((a, r) => a + r.m.count, 0))}`;
+    $('#mlog').innerHTML = rows.map((r, i) => `<tr><td class="small">${rows.length - i}</td><td class="small">${fmtDT(r.m.created_at)}</td><td><a href="#" data-c="${r.m.contestant_id}">${esc(r.name)}</a></td><td class="small">${esc(r.bus)}</td><td class="small">${esc(r.trip)}</td><td class="small">${r.m.day_date}</td>
+      <td class="n"><b>${fmt(r.m.count)}</b></td><td><span class="tag ${r.m.status === 'approved' ? 'green' : r.m.status === 'pending' ? 'amber' : ''}">${MSTATUS[r.m.status]}</span></td><td class="small">${esc(r.m.decided_by === 'auto' ? 'تلقائي' : (r.m.decided_by || ''))}${r.m.note ? ' — ' + esc(r.m.note) : ''}</td>
+      <td>${r.m.status === 'approved' ? `<button class="btn sm ghost" data-rv="${r.m.id}">تراجع</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">لا يوجد</td></tr>';
+    $$('#mlog [data-c]').forEach(a => a.onclick = (e) => { e.preventDefault(); openContestant(a.dataset.c); });
+    $$('#mlog [data-rv]').forEach(b => b.onclick = guard(b, async () => { const v = await askReason('التراجع عن إضافة معتمدة'); await act('sl_admin_manual', { p_id: Number(b.dataset.rv), p_action: 'revert', p_reason: v.reason }, 'تم التراجع'); }));
+  };
+  drawLog();
+  $('#mlog-q').oninput = drawLog; $('#mlog-st').onchange = drawLog;
+  on('#mlog-x', () => exportExcel(['manual']), el);
   $$('[data-c]', el).forEach(b => b.onclick = () => openContestant(b.dataset.c));
   $$('[data-ap]', el).forEach(b => b.onclick = guard(b, () => act('sl_admin_manual', { p_id: Number(b.dataset.ap), p_action: 'approve' }, 'اعتُمدت')));
   $$('[data-rj]', el).forEach(b => b.onclick = guard(b, async () => { const v = await askReason('رفض إضافة يدوية'); await act('sl_admin_manual', { p_id: Number(b.dataset.rj), p_action: 'reject', p_reason: v.reason }, 'رُفضت'); }));
-  $$('[data-rv]', el).forEach(b => b.onclick = guard(b, async () => { const v = await askReason('التراجع عن إضافة معتمدة'); await act('sl_admin_manual', { p_id: Number(b.dataset.rv), p_action: 'revert', p_reason: v.reason }, 'تم التراجع'); }));
   on('#ap-all', async () => {
     if (!await confirmBox('اعتماد الكل', `اعتماد ${pend.length} إضافة بمجموع ${fmt(pend.reduce((a, m) => a + m.count, 0))}؟`)) return;
     for (const m of pend) await call('sl_admin_manual', { p_id: m.id, p_action: 'approve' });
@@ -848,6 +869,11 @@ function vTools(el) {
       <button class="btn sm ghost" id="view-test">${A.test ? 'عرض البيانات الحقيقية' : 'عرض بيانات التجربة'}</button>
       <button class="btn sm danger" id="del-test">حذف بيانات التجربة</button></div></div>
   </div>
+  <div class="card" id="media"><h2>رابط المسؤول الإعلامي</h2>
+    <p class="small">صفحة إحصائيات كاملة للقراءة فقط (الموسم وكل رحلة: المجاميع، الباصات، الرجال والنساء، الأيام، الأعلى، الفائزون) بلا أرقام جوال ولا تعديل، مع أزرار نسخ ونشر بالواتساب. تعمل بالرابط فقط دون تسجيل دخول، فأرسله لشخص موثوق.</p>
+    <div class="row"><input class="input small" dir="ltr" id="media-link" readonly placeholder="اضغط «إنشاء الرابط»" style="flex:1;min-width:220px;min-height:42px">
+    <button class="btn sm" id="media-get">إنشاء الرابط</button><button class="btn sm ghost" id="media-copy">نسخ</button><a class="btn sm gold" id="media-wa" target="_blank" rel="noopener">إرسال بالواتساب</a><button class="btn sm ghost" id="media-regen">تغيير الرابط</button></div>
+    <p class="small muted" style="margin:6px 0 0">«تغيير الرابط» يُبطل الرابط القديم فوراً (إن وصل لغير المسؤول).</p></div>
   <div class="card" id="calib"></div>`;
   loadScript(QR_URL, 'qrcode').then(qrcode => { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('#qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); }).catch(() => { $('#qr').textContent = 'QR يحتاج إنترنت'; });
   on('#copy-link', async () => { await navigator.clipboard.writeText(url); toast('نُسخ الرابط', 'ok'); }, el);
@@ -870,6 +896,15 @@ function vTools(el) {
     await act('sl_admin_delete_test', {}, 'حُذفت بيانات التجربة'); if (A.test) setTest(false);
   }, el);
   calibTool();
+  const mediaUrl = (k) => new URL('media.html', location.href).href + '#k=' + k;
+  const setMedia = (k) => { const u = mediaUrl(k); $('#media-link').value = u; $('#media-wa').href = 'https://wa.me/?text=' + encodeURIComponent('رابط إحصائيات مسابقة الصلوات المحمدية (للمسؤول الإعلامي):\n' + u); };
+  call('sl_admin_media_link', { p_regen: false }).then(r => { if (r && r.token) setMedia(r.token); }).catch(() => { });
+  on('#media-get', async () => { const r = await call('sl_admin_media_link', { p_regen: false }); setMedia(r.token); toast('الرابط جاهز', 'ok'); }, el);
+  on('#media-copy', async () => { if (!$('#media-link').value) return; await navigator.clipboard.writeText($('#media-link').value); toast('نُسخ الرابط', 'ok'); }, el);
+  on('#media-regen', async () => {
+    if (!await confirmBox('تغيير الرابط', 'سيتوقف الرابط القديم عن العمل فوراً، وتحتاج إرسال الرابط الجديد للمسؤول الإعلامي. متابعة؟', true)) return;
+    const r = await call('sl_admin_media_link', { p_regen: true }); setMedia(r.token); toast('تغيّر الرابط', 'ok');
+  }, el);
 }
 
 function announceText() {
@@ -960,7 +995,8 @@ async function exportExcel(kinds, roundId = null) {
     const ent = await call('sl_round_entries', { p_round: roundId });
     add('المؤهلون', ent.map(e => ({ 'الاسم': e.name, 'الباص': e.bus_name, 'الجنس': GENDER[e.gender], 'الإجمالي': e.total, 'أيام نشطة': e.active_days, 'الأسهم': e.shares, 'إدراج بالقوة': e.forced ? 'نعم' : '' })));
   }
-  if (kinds.includes('manual')) add('الإضافات اليدوية', (A.D.manual || []).map(m => ({ 'الوقت': fmtDT(m.created_at), 'المتسابق': (X.byId[m.contestant_id] || {}).name, 'اليوم': m.day_date, 'العدد': m.count, 'الحالة': MSTATUS[m.status], 'بواسطة': m.decided_by || '' })));
+  if (kinds.includes('manual')) add('الإضافات اليدوية', [...(A.D.manual || [])].sort((a, b) => a.created_at < b.created_at ? -1 : 1).map(m => { const c = A.D.contestants.find(x => x.id === m.contestant_id) || {};
+    return { 'الوقت': fmtDT(m.created_at), 'المتسابق': c.name, 'الجوال': displayPhone(c.phone), 'الباص': (X.buses[c.bus_id] || {}).name || '', 'الرحلة': (X.tripById[m.trip_id] || {}).name || '', 'اليوم': m.day_date, 'العدد': m.count, 'الحالة': MSTATUS[m.status], 'بواسطة': m.decided_by === 'auto' ? 'تلقائي' : (m.decided_by || ''), 'ملاحظة': m.note || '' }; }));
   if (kinds.includes('audit')) add('السجل', A.D.audit.map(a => ({ 'الوقت': fmtDT(a.at), 'المنفذ': a.actor, 'الإجراء': ACTIONS[a.action] || a.action, 'الهدف': (X.byId[a.target] || {}).name || a.target || '', 'التفاصيل': a.details ? JSON.stringify(a.details) : '', 'السبب': a.reason || '' })));
   wb.Workbook = { Views: [{ RTL: true }] };
   XLSX.writeFile(wb, `umrah-salawat-${kinds.length > 1 ? 'backup' : kinds[0]}${X.T ? '-trip' + X.T.no : ''}${A.test ? '-test' : ''}-${X.today}.xlsx`);
@@ -1141,11 +1177,11 @@ const ACTIONS = {
   import: 'استيراد', run_draw: 'تنفيذ سحب', cancel_draw: 'إلغاء سحب', replace_winner: 'استبدال فائز', winner_contacted: 'تم التواصل', winner_delivered: 'تم التسليم',
   simulate: 'محاكاة', delete_test: 'حذف بيانات التجربة', reset_competition: 'تصفير المسابقة',
   trip_add: 'إضافة رحلة', trip_update: 'تعديل رحلة', trip_delete: 'حذف رحلة', trip_start_now: 'بدء رحلة الآن', trip_end_now: 'إنهاء رحلة الآن',
-  member_set: 'تسجيل في رحلة', member_remove: 'إزالة من رحلة', round_publish: 'نشر فائزي جولة', round_unpublish: 'إخفاء فائزي جولة'
+  member_set: 'تسجيل في رحلة', media_link: 'إنشاء/تغيير رابط الإعلام', member_remove: 'إزالة من رحلة', round_publish: 'نشر فائزي جولة', round_unpublish: 'إخفاء فائزي جولة'
 };
 function vAudit(el) {
   const X = A.X;
-  el.innerHTML = `<div class="card"><h2>سجل إجراءات المشرف (آخر 300)</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>الوقت</th><th>المنفذ</th><th>الإجراء</th><th>الهدف</th><th>التفاصيل</th><th>السبب</th></tr></thead>
+  el.innerHTML = `<div class="card"><h2>سجل إجراءات المشرف (${fmt(A.D.audit.length)} إجراء منذ بداية المسابقة)</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>الوقت</th><th>المنفذ</th><th>الإجراء</th><th>الهدف</th><th>التفاصيل</th><th>السبب</th></tr></thead>
     <tbody>${A.D.audit.map(a => `<tr><td class="small">${fmtDT(a.at)}</td><td class="small">${esc(a.actor || '')}</td><td>${esc(ACTIONS[a.action] || a.action)}</td><td>${esc((X.byId[a.target] || {}).name || (a.target && a.target.length > 20 ? '' : a.target) || '')}</td>
       <td class="small" style="white-space:normal;max-width:340px">${esc(a.details ? Object.entries(a.details).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ') : '')}</td><td class="small" style="white-space:normal">${esc(a.reason || '')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">لا يوجد</td></tr>'}</tbody></table></div></div>`;
 }

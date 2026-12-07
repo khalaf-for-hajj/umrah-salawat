@@ -817,12 +817,12 @@ begin
                        from sl_daily d join sl_contestants c on c.id = d.contestant_id where c.is_test = p_test), '[]'::jsonb),
     'manual', coalesce((select jsonb_agg(to_jsonb(m) order by m.created_at desc) from (
                           select m.* from sl_manual_entries m join sl_contestants c on c.id = m.contestant_id
-                          where c.is_test = p_test order by (m.status = 'pending') desc, m.created_at desc limit 500) m), '[]'::jsonb),
+                          where c.is_test = p_test order by (m.status = 'pending') desc, m.created_at desc limit 20000) m), '[]'::jsonb),
     'overrides', coalesce((select jsonb_agg(to_jsonb(o)) from sl_overrides o join sl_contestants c on c.id = o.contestant_id where c.is_test = p_test), '[]'::jsonb),
     'rounds', coalesce((select jsonb_agg(to_jsonb(r) order by r.id) from sl_draw_rounds r where r.is_test = p_test), '[]'::jsonb),
     'winners', coalesce((select jsonb_agg(to_jsonb(w) order by w.round_id, w.draw_order) from sl_draw_winners w join sl_draw_rounds r on r.id = w.round_id where r.is_test = p_test), '[]'::jsonb),
     'snapshot', (select to_jsonb(s) from sl_results_snapshot s where s.is_test = p_test order by id desc limit 1),
-    'audit', coalesce((select jsonb_agg(to_jsonb(a) order by a.id desc) from (select * from sl_audit_log order by id desc limit 300) a), '[]'::jsonb),
+    'audit', coalesce((select jsonb_agg(to_jsonb(a) order by a.id desc) from (select * from sl_audit_log order by id desc limit 5000) a), '[]'::jsonb),
     'test_count', (select count(*) from sl_contestants where is_test)
   );
 end $$;
@@ -833,7 +833,7 @@ language plpgsql security definer set search_path = public as $$
 begin
   perform sl_admin_email();
   return jsonb_build_object(
-    'batches', coalesce((select jsonb_agg(to_jsonb(b) order by b.received_at desc) from (select * from sl_batches where contestant_id = p_id order by received_at desc limit 400) b), '[]'::jsonb),
+    'batches', coalesce((select jsonb_agg(to_jsonb(b) order by b.received_at desc) from (select * from sl_batches where contestant_id = p_id order by received_at desc limit 5000) b), '[]'::jsonb),
     'manual', coalesce((select jsonb_agg(to_jsonb(m) order by m.created_at desc) from sl_manual_entries m where m.contestant_id = p_id), '[]'::jsonb),
     'adjustments', coalesce((select jsonb_agg(to_jsonb(a) order by a.created_at desc) from sl_adjustments a where a.contestant_id = p_id), '[]'::jsonb),
     'audit', coalesce((select jsonb_agg(to_jsonb(a) order by a.id desc) from sl_audit_log a where a.target = p_id::text), '[]'::jsonb),
@@ -1618,6 +1618,110 @@ end $$;
 revoke all on function sl_calib_submit(text, jsonb, text), sl_admin_calib(), sl_admin_calib_delete(bigint) from public, anon, authenticated;
 grant execute on function sl_calib_submit(text, jsonb, text) to anon, authenticated;
 grant execute on function sl_admin_calib(), sl_admin_calib_delete(bigint) to authenticated;
+
+-- ===================== صفحة المسؤول الإعلامي (رابط خاص بمفتاح سري، قراءة فقط) =====================
+-- المفتاح يُنشأ من لوحة المشرف (أدوات ← رابط المسؤول الإعلامي)، وتغييره يُبطل الرابط القديم
+create or replace function sl_admin_media_link(p_regen boolean default false) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare k text;
+begin
+  perform sl_admin_email();
+  select value ->> 'token' into k from sl_settings where key = 'media';
+  if k is null or p_regen then
+    k := encode(gen_random_bytes(18), 'hex');
+    insert into sl_settings(key, value) values ('media', jsonb_build_object('token', k))
+    on conflict (key) do update set value = excluded.value, updated_at = now();
+    perform sl_audit('media_link', null, jsonb_build_object('regenerated', p_regen), null);
+  end if;
+  return jsonb_build_object('token', k);
+end $$;
+
+-- كل الإحصائيات بلا أرقام جوال: الموسم كاملاً + كل رحلة (الباصات، الرجال والنساء، الأيام، الأعلى) + الفائزون
+create or replace function sl_media_stats(p_key text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare k text; cfg jsonb := sl_cfg(); inc boolean; wd boolean; td date; tr sl_trips; d0 date; d1 date; trips jsonb := '[]'::jsonb; overall jsonb;
+begin
+  select value ->> 'token' into k from sl_settings where key = 'media';
+  if k is null or coalesce(p_key, '') <> k then return jsonb_build_object('error', 'bad_key'); end if;
+  if not sl_rate_ok('media:' || sl_client_ip(), 120, interval '10 minutes') then return jsonb_build_object('error', 'rate_limited'); end if;
+  inc := sl_bool(cfg, '{manual,include_in_totals}', true);
+  wd := sl_bool(cfg, '{display,withdrawn_in_total}', true);
+  td := sl_day(now(), cfg);
+
+  -- المعتمرون المحسوبون في المجاميع
+  create temp table if not exists _mc(id uuid primary key, name text, gender char(1), bus_id bigint, status text, total bigint, reached_at timestamptz) on commit drop;
+  truncate _mc;
+  insert into _mc select c.id, c.name, c.gender, c.bus_id, c.status, c.app_total + c.adj_total + case when inc then c.manual_total else 0 end, c.reached_at
+    from sl_contestants c where not c.is_test and (c.status = 'active' or (c.status = 'withdrawn' and wd));
+  create temp table if not exists _md(contestant_id uuid, day_date date, v bigint) on commit drop;
+  truncate _md;
+  insert into _md select d.contestant_id, d.day_date, d.app_count + d.adj_count + case when inc then d.manual_count else 0 end
+    from sl_daily d join _mc on _mc.id = d.contestant_id;
+
+  overall := jsonb_build_object(
+    'total', (select coalesce(sum(total), 0) from _mc),
+    'today', (select coalesce(sum(v), 0) from _md where day_date = td),
+    'participants', (select count(*) from _mc where status = 'active'),
+    'active_today', (select count(distinct contestant_id) from _md where day_date = td and v > 0),
+    'gender', (select jsonb_object_agg(g, jsonb_build_object('members', n, 'total', s, 'avg', case when n > 0 then round(s::numeric / n) else 0 end))
+               from (select v0.g, count(_mc.id) n, coalesce(sum(_mc.total), 0) s from (values ('m'), ('f')) v0(g)
+                     left join _mc on _mc.gender = v0.g and _mc.status = 'active' group by v0.g) x),
+    'buses', coalesce((select jsonb_agg(x order by x.total desc) from (
+        select b.name, count(*) members, sum(_mc.total) total, round(sum(_mc.total)::numeric / count(*)) avg,
+               coalesce(sum(_mc.total) filter (where _mc.gender = 'm'), 0) m, coalesce(sum(_mc.total) filter (where _mc.gender = 'f'), 0) f
+        from _mc join sl_buses b on b.id = _mc.bus_id where _mc.status = 'active' group by b.name) x), '[]'::jsonb),
+    'days', coalesce((select jsonb_agg(x order by x.d) from (
+        select _md.day_date d, sum(v) total, coalesce(sum(v) filter (where _mc.gender = 'm'), 0) m, coalesce(sum(v) filter (where _mc.gender = 'f'), 0) f, count(*) filter (where v > 0) active
+        from _md join _mc on _mc.id = _md.contestant_id group by _md.day_date) x), '[]'::jsonb),
+    'top', coalesce((select jsonb_agg(x) from (
+        select _mc.name, b.name bus, _mc.gender, _mc.total from _mc left join sl_buses b on b.id = _mc.bus_id
+        where _mc.status = 'active' and _mc.total > 0 order by _mc.total desc, _mc.reached_at asc nulls last limit 10) x), '[]'::jsonb));
+
+  for tr in select * from sl_trips where not is_test order by start_at loop
+    d0 := sl_day(tr.start_at, cfg); d1 := sl_day(tr.end_at - interval '1 millisecond', cfg);
+    trips := trips || jsonb_build_array((
+      with mt as (
+        select _mc.id, _mc.name, _mc.gender, _mc.status, _mc.reached_at, m.bus_id,
+               coalesce(tt.app_count + tt.adj_count + case when inc then tt.manual_count else 0 end, 0) v
+        from sl_trip_members m join _mc on _mc.id = m.contestant_id
+        left join sl_trip_totals tt on tt.contestant_id = m.contestant_id and tt.trip_id = m.trip_id
+        where m.trip_id = tr.id)
+      select jsonb_build_object(
+        'id', tr.id, 'name', tr.name, 'start_at', tr.start_at, 'end_at', tr.end_at,
+        'participants', (select count(*) from mt where status = 'active'),
+        'total', (select coalesce(sum(v), 0) from mt),
+        'today', (select coalesce(sum(_md.v), 0) from _md join mt on mt.id = _md.contestant_id where _md.day_date = td and td between d0 and d1),
+        'gender', (select jsonb_object_agg(g, jsonb_build_object('members', n, 'total', s, 'avg', case when n > 0 then round(s::numeric / n) else 0 end))
+                   from (select v0.g, count(mt.id) n, coalesce(sum(mt.v), 0) s from (values ('m'), ('f')) v0(g)
+                         left join mt on mt.gender = v0.g and mt.status = 'active' group by v0.g) x),
+        'buses', coalesce((select jsonb_agg(x order by x.total desc) from (
+            select b.name, count(*) members, sum(mt.v) total, round(sum(mt.v)::numeric / count(*)) avg,
+                   coalesce(sum(mt.v) filter (where mt.gender = 'm'), 0) m, coalesce(sum(mt.v) filter (where mt.gender = 'f'), 0) f
+            from mt join sl_buses b on b.id = mt.bus_id where mt.status = 'active' group by b.name) x), '[]'::jsonb),
+        'days', coalesce((select jsonb_agg(x order by x.d) from (
+            select _md.day_date d, sum(_md.v) total, coalesce(sum(_md.v) filter (where mt.gender = 'm'), 0) m,
+                   coalesce(sum(_md.v) filter (where mt.gender = 'f'), 0) f, count(*) filter (where _md.v > 0) active
+            from _md join mt on mt.id = _md.contestant_id where _md.day_date between d0 and d1 group by _md.day_date) x), '[]'::jsonb),
+        'top', coalesce((select jsonb_agg(x) from (
+            select mt.name, b.name bus, mt.gender, mt.v total from mt left join sl_buses b on b.id = mt.bus_id
+            where mt.status = 'active' and mt.v > 0 order by mt.v desc, mt.reached_at asc nulls last limit 10) x), '[]'::jsonb))));
+  end loop;
+
+  return jsonb_build_object(
+    'server_now', now(), 'status', sl_status(cfg, sl_st(), now()), 'today_key', td,
+    'campaign', cfg #>> '{identity,campaign_name}', 'contest', cfg #>> '{season,contest_name}', 'dhikr', cfg #>> '{season,dhikr}',
+    'primary_color', cfg #>> '{identity,primary_color}', 'gold_color', cfg #>> '{identity,gold_color}',
+    'logo_version', (select value ->> 'version' from sl_settings where key = 'logo'),
+    'overall', overall, 'trips', trips,
+    'rounds', coalesce((select jsonb_agg(jsonb_build_object('name', r.name, 'trip', t.name, 'published', r.published, 'at', r.executed_at,
+                 'winners', (select coalesce(jsonb_agg(jsonb_build_object('name', w.name, 'bus', w.bus_name) order by w.draw_order), '[]'::jsonb)
+                             from sl_draw_winners w where w.round_id = r.id and w.status = 'active')) order by r.id)
+               from sl_draw_rounds r left join sl_trips t on t.id = r.trip_id where r.status = 'done' and not r.is_test), '[]'::jsonb));
+end $$;
+
+revoke all on function sl_admin_media_link(boolean), sl_media_stats(text) from public, anon, authenticated;
+grant execute on function sl_media_stats(text) to anon, authenticated;
+grant execute on function sl_admin_media_link(boolean) to authenticated;
 
 -- ===================== الأمان: RLS والصلاحيات =====================
 
