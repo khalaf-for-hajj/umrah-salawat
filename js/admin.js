@@ -214,6 +214,11 @@ function guard(btn, fn) {
 }
 const on = (sel, fn, root = document) => { const b = $(sel, root); if (b) b.onclick = guard(b, fn); };
 async function act(name, params, ok = 'تم') { const r = await call(name, params); if (r && r.error) throw new Error(r.error); toast(ok, 'ok'); await load(true); return r; }
+// الرحلة المفتوحة للتسجيل حسب الإعدادات (نفس منطق الخادم)
+function regTrip(cfg = A.cfg) {
+  const open = A.X.trips.filter(t => Date.parse(t.end_at) > A.X.now), want = cfg && cfg.login && cfg.login.reg_trip;
+  return (want && open.find(t => String(t.id) === String(want))) || open[0] || null;
+}
 // باصات رحلة معينة (باصاتها + المشتركة)، وكل الباصات مرتبة برحلاتها
 const busSortKey = (b) => [(A.X.tripById[b.trip_id] || { no: 0 }).no, b.sort || 0, b.name];
 const busSorted = (arr) => arr.sort((a, b) => { const x = busSortKey(a), y = busSortKey(b); return x[0] - y[0] || x[1] - y[1] || String(x[2]).localeCompare(String(y[2]), 'ar'); });
@@ -334,7 +339,7 @@ function vTrips(el) {
         <div class="small" style="margin-top:6px">الأولى الخميس 10 ديسمبر، ثم كل أربعاء إلى السبت. الانطلاق 3:30 عصراً والعودة 8:00 صباحاً، وتستطيع تعديلها بعد الإضافة.</div></div>` : ''}
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>#</th><th>الرحلة</th><th>الانطلاق</th><th>العودة</th><th>الحالة</th><th class="n">المعتمرون</th><th class="n">المجموع</th><th>السحب</th><th></th></tr></thead>
       <tbody>${X.trips.map(t => { const [lb, cl] = tripStage(t, now); return `<tr><td>${t.no}</td><td><b>${esc(t.name)}</b></td><td class="small">${fmtDT(t.start_at)}<div class="muted">${dayLabel(dayKey(Date.parse(t.start_at))).weekday}</div></td><td class="small">${fmtDT(t.end_at)}<div class="muted">${dayLabel(dayKey(Date.parse(t.end_at))).weekday}</div></td>
-        <td><span class="tag ${cl}">${lb}</span></td><td class="n">${fmt(t.members)}</td><td class="n"><b>${fmt(t.total)}</b></td><td>${t.rounds ? '<span class="tag green">تم السحب</span>' : '<span class="tag">لم يُسحب</span>'}</td>
+        <td><span class="tag ${cl}">${lb}</span>${regTrip() && regTrip().id === t.id ? ' <span class="tag blue">مفتوحة للتسجيل</span>' : ''}</td><td class="n">${fmt(t.members)}</td><td class="n"><b>${fmt(t.total)}</b></td><td>${t.rounds ? '<span class="tag green">تم السحب</span>' : '<span class="tag">لم يُسحب</span>'}</td>
         <td class="no-print"><div class="row" style="flex-wrap:nowrap">
           <button class="btn sm ghost" data-view="${t.id}">أرقامها</button>
           <button class="btn sm ghost" data-tdraw="${t.id}">سحبها</button>
@@ -1122,7 +1127,9 @@ function vSettings(el) {
     ${sec('season', 'الموسم والنصوص', `<div class="form-grid">${S('season.type', 'الموسم', [['umrah', 'عمرة'], ['hajj', 'حج'], ['custom', 'مخصص']])}${T('season.contest_name', 'اسم المسابقة')}${T('season.dhikr', 'نص الذكر على الزر')}
       ${T('season.page_title', 'عنوان الصفحة (اتركه فارغاً للنص الافتراضي للموسم)', { ph: seas.page_title })}${AR('season.welcome', 'رسالة الترحيب (اتركها فارغة للنص الافتراضي)', { ph: seas.welcome })}</div>`)}
     ${sec('schedule', 'حالة المسابقة والأيام', `<p class="small muted">مواعيد الانطلاق والعودة لكل رحلة تُضبط من تبويب «الرحلات».</p><div class="form-grid">${N('schedule.day_start_hour', 'ساعة بداية اليوم (0 = منتصف الليل)', { min: 0 })}</div>${controlCard()}`)}
-    ${sec('login', 'الدخول والتسجيل', `${B('login.self_register', 'السماح بالتسجيل الذاتي للأرقام غير المسجلة (المعتمرون الجدد)')}${B('login.join_approval', 'انضمام معتمر مسجل سابقاً إلى رحلة جديدة يحتاج موافقة المشرف (طلب انضمام)')}${B('login.pin_enabled', 'طلب رمز سري من 4 أرقام (يضعه المتسابق عند أول دخول)')}<div class="form-grid">${N('login.remember_days', 'مدة جلسة «تذكرني» بالأيام', { min: 1 })}</div>`)}
+    ${sec('login', 'الدخول والتسجيل', `${B('login.self_register', 'السماح بالتسجيل الذاتي للأرقام غير المسجلة (المعتمرون الجدد)')}${B('login.join_approval', 'انضمام معتمر مسجل سابقاً إلى رحلة جديدة يحتاج موافقة المشرف (طلب انضمام)')}
+      <div class="form-grid">${S('login.reg_trip', 'الرحلة التي تظهر للمتسابق الجديد (التسجيل وطلب الانضمام)', [['', 'تلقائي: الرحلة الجارية أو أقرب رحلة قادمة'], ...A.X.trips.filter(t => Date.parse(t.end_at) > A.X.now).map(t => [t.id, `${esc(t.name)} — ${fmtDT(t.start_at)}`])])}</div>
+      <p class="small muted" style="margin-top:-4px">المعروضة الآن: <b>${esc((regTrip(c) || {}).name || 'لا توجد رحلة مفتوحة')}</b>. إذا انتهت الرحلة المختارة يعود الاختيار تلقائياً لأقرب رحلة.</p>${B('login.pin_enabled', 'طلب رمز سري من 4 أرقام (يضعه المتسابق عند أول دخول)')}<div class="form-grid">${N('login.remember_days', 'مدة جلسة «تذكرني» بالأيام', { min: 1 })}</div>`)}
     ${sec('speed', 'السرعة ومنع التلاعب', `<label class="field"><span>الحد الأدنى للفاصل بين ضغطتين</span><div class="range-row"><input type="range" min="200" max="4000" step="50" data-p="speed.min_interval_ms" data-t="num" value="${g('speed.min_interval_ms')}" id="iv"><b class="num" id="iv-out"></b></div></label>
       <div class="form-grid">${N('speed.max_batch', 'سقف الدفعة الواحدة', { min: 1 })}${N('speed.max_offline_hours', 'أقصى مدة انقطاع مقبولة (ساعات)', { min: 1, step: 0.5 })}${N('speed.grace_minutes', 'مهلة المزامنة بعد عودة الرحلة/الإيقاف (دقائق)')}
       ${N('speed.batch_seconds', 'الإرسال كل (ثوانٍ)', { min: 5 })}${N('speed.public_refresh_seconds', 'تحديث مجموع الحملة كل (ثوانٍ)', { min: 10 })}${N('speed.daily_cap', 'السقف اليومي لكل متسابق')}</div>${B('speed.daily_cap_enabled', 'تفعيل السقف اليومي')}

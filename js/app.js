@@ -212,7 +212,10 @@ const ERR_PIN_SETUP = 'أنشئ رمزاً سرياً من 4 أرقام.';
 const openTrips = () => ((S.pub && S.pub.trips) || []).filter(t => Date.parse(t.end_at) > nowS());
 const tripOption = (t) => `<option value="${t.id}">${esc(t.name)} — ${fmtDT(t.start_at)}</option>`;
 // الرحلة الوحيدة المفتوحة للتسجيل: الجارية أو أقرب رحلة قادمة
-const nextTrip = () => openTrips().sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at))[0] || null;
+const nextTrip = () => {
+  const open = openTrips().sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at)), want = S.cfg.login.reg_trip;
+  return (want && open.find(t => String(t.id) === String(want))) || open[0] || null;   // اختيار المشرف، وإلا الأقرب
+};
 const tripFixed = (t, id) => `<div class="field"><span>رحلتك</span><div class="input" style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:#f6f3ea">
   <b>${esc(t.name)}</b><span class="small muted">${Date.parse(t.start_at) <= nowS() ? 'جارية الآن' : 'تنطلق ' + fmtDT(t.start_at)}</span></div><input type="hidden" id="${id}" value="${t.id}"></div>`;
 // باصات الرحلة المختارة فقط (باصاتها الخاصة + المشتركة)

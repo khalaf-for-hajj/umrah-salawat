@@ -263,7 +263,7 @@ insert into sl_settings(key, value) values
   "identity": {"campaign_name": "حملة الخلف", "primary_color": "#3d8f82", "gold_color": "#c9a24b"},
   "season": {"type": "umrah", "contest_name": "مسابقة الصلاة على محمد وآل محمد", "page_title": "", "welcome": "", "dhikr": "اللهم صل على محمد وآل محمد"},
   "schedule": {"day_start_hour": 0},
-  "login": {"self_register": true, "join_approval": true, "pin_enabled": false, "remember_days": 30},
+  "login": {"self_register": true, "join_approval": true, "reg_trip": "", "pin_enabled": false, "remember_days": 30},
   "speed": {"min_interval_ms": 1500, "daily_cap_enabled": false, "daily_cap": 30000, "max_batch": 2000, "max_offline_hours": 6, "grace_minutes": 60, "batch_seconds": 20, "public_refresh_seconds": 30},
   "review": {"reject_ratio_enabled": true, "reject_ratio_pct": 25, "reject_min_sample": 100, "daily_rate_enabled": false, "daily_rate": 20000, "robotic_enabled": true, "robotic_min_presses": 200, "robotic_stdev_ms": 15},
   "manual": {"enabled": false, "max_per_entry": 1000, "max_per_day": 5000, "require_approval": true, "include_in_totals": true},
@@ -632,7 +632,10 @@ end $$;
 -- الرحلة المفتوحة للتسجيل: الجارية أو أقرب رحلة قادمة (رحلة واحدة فقط)
 create or replace function sl_next_trip() returns bigint
 language sql stable security definer set search_path = public as $$
-  select id from sl_trips where not is_test and end_at > now() order by start_at limit 1;
+  -- الرحلة التي اختارها المشرف (إن لم تنتهِ)، وإلا الجارية أو أقرب رحلة قادمة
+  select coalesce(
+    (select id from sl_trips where not is_test and end_at > now() and id::text = nullif(sl_cfg() #>> '{login,reg_trip}', '')),
+    (select id from sl_trips where not is_test and end_at > now() order by start_at limit 1));
 $$;
 
 create or replace function sl_register(p_name text, p_phone text, p_gender text, p_bus_id bigint, p_pin text default null,
