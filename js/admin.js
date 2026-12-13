@@ -113,6 +113,7 @@ function compute() {
   const buses = {}; D.buses.forEach(b => buses[b.id] = b);
   const trips = [...(D.trips || [])].sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at)), tripById = {};
   trips.forEach((t, i) => { t.no = i + 1; tripById[t.id] = t; });
+  Object.values(buses).forEach(b => b.label = b.name + (b.trip_id && tripById[b.trip_id] ? ' · ' + tripById[b.trip_id].name : ''));
   if (A.trip && !tripById[A.trip]) A.trip = '';
   const T = A.trip ? tripById[A.trip] : null;
   const mem = {};                                                   // cid → [{trip_id, bus_id}]
@@ -213,6 +214,12 @@ function guard(btn, fn) {
 }
 const on = (sel, fn, root = document) => { const b = $(sel, root); if (b) b.onclick = guard(b, fn); };
 async function act(name, params, ok = 'تم') { const r = await call(name, params); if (r && r.error) throw new Error(r.error); toast(ok, 'ok'); await load(true); return r; }
+// باصات رحلة معينة (باصاتها + المشتركة)، وكل الباصات مرتبة برحلاتها
+const busSortKey = (b) => [(A.X.tripById[b.trip_id] || { no: 0 }).no, b.sort || 0, b.name];
+const busSorted = (arr) => arr.sort((a, b) => { const x = busSortKey(a), y = busSortKey(b); return x[0] - y[0] || x[1] - y[1] || String(x[2]).localeCompare(String(y[2]), 'ar'); });
+const busesFor = (tid) => busSorted(Object.values(A.X.buses).filter(b => !b.trip_id || String(b.trip_id) === String(tid)));
+const busesAll = () => busSorted(Object.values(A.X.buses));
+const busOptsFor = (tid, sel) => busesFor(tid).map(b => `<option value="${b.id}" ${String(b.id) === String(sel) ? 'selected' : ''}>${esc(b.name)}</option>`).join('');
 const tile = (v, l, cls = '') => `<div class="tile ${cls}"><b>${v}</b><span>${l}</span></div>`;
 const tags = (c) => [
   c.status !== 'active' ? `<span class="tag ${c.status === 'excluded' ? 'red' : 'amber'}">${CSTATUS[c.status]}</span>` : '',
@@ -373,8 +380,7 @@ function vTrips(el) {
 function requestsCard() {
   const R = A.REQ || [], pend = R.filter(r => r.status === 'pending'), done = R.filter(r => r.status !== 'pending');
   if (!R.length) return '';
-  const buses = Object.values(A.X.buses);
-  const busSel = (r) => `<select class="input" data-rbus="${r.id}" style="min-height:36px;padding:4px 8px">${buses.map(b => `<option value="${b.id}" ${b.id === r.bus_id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>`;
+  const busSel = (r) => `<select class="input" data-rbus="${r.id}" style="min-height:36px;padding:4px 8px">${busesFor(r.trip_id).some(b => b.id === r.bus_id) ? '' : '<option value="">— اختر باص الرحلة —</option>'}${busOptsFor(r.trip_id, r.bus_id)}</select>`;
   return `<div class="card" id="reqs"><div class="row between"><h2 style="margin:0">طلبات الانضمام لرحلة جديدة ${pend.length ? `<span class="tag amber">${pend.length} بانتظار الموافقة</span>` : ''}</h2>
       ${pend.length > 1 ? '<button class="btn sm" id="req-all">قبول الكل</button>' : ''}</div>
     <p class="small muted">معتمرون مسجلون طلبوا الانضمام لرحلة قادمة. اقبل من سيسافر معكم فعلاً، فيُفتح له العداد في موعد رحلته. تستطيع تغيير الباص قبل القبول.</p>
@@ -388,7 +394,7 @@ function requestsCard() {
       <td>${r.status === 'rejected' ? `<button class="btn sm ghost" data-rok="${r.id}">قبول</button>` : ''}</td></tr>`).join('')}</tbody></table></div></details>` : ''}</div>`;
 }
 function bindRequests(el) {
-  const bus = (id) => { const s = $(`[data-rbus="${id}"]`, el); return s ? Number(s.value) : null; };
+  const bus = (id) => { const s = $(`[data-rbus="${id}"]`, el); return s && s.value ? Number(s.value) : null; };
   $$('[data-rok]', el).forEach(b => b.onclick = guard(b, () => act('sl_admin_trip_request', { p_id: Number(b.dataset.rok), p_decision: 'approve', p_bus: bus(b.dataset.rok) }, 'قُبل الطلب، ويُفتح له العداد في موعد رحلته')));
   $$('[data-rno]', el).forEach(b => b.onclick = guard(b, async () => {
     const r = (A.REQ || []).find(x => String(x.id) === b.dataset.rno);
@@ -404,7 +410,9 @@ function bindRequests(el) {
 
 // ================= الباصات =================
 function busRows() {
-  const X = A.X, list = Object.values(X.buses).map(b => ({ id: b.id, name: b.name }));
+  const X = A.X, used = new Set(X.act.map(c => c.bus_id));
+  const list = busesAll().filter(b => X.T ? (String(b.trip_id) === String(X.T.id) || used.has(b.id) || (!b.trip_id)) : true)
+    .map(b => ({ id: b.id, name: X.T ? b.name : b.label }));
   if (X.act.some(c => !c.bus_id)) list.push({ id: null, name: 'بدون باص' });
   return list.map(b => {
     const m = X.act.filter(c => (c.bus_id || null) === b.id), t = m.reduce((s, c) => s + c.total, 0);
@@ -465,7 +473,7 @@ function vPeople(el) {
       <div class="row no-print"><button class="btn sm" id="add">+ إضافة متسابق</button><button class="btn sm ghost" id="imp">استيراد Excel/CSV</button><button class="btn sm ghost" id="exp">تصدير Excel</button></div></div>
     <div class="filters no-print">
       <input class="input search" id="q" placeholder="بحث بالاسم أو الجوال" value="${esc(f.q)}">
-      <select class="input" data-f="bus"><option value="">كل الباصات</option>${Object.values(X.buses).map(b => `<option value="${b.id}" ${f.bus === String(b.id) ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+      <select class="input" data-f="bus"><option value="">كل الباصات</option>${(X.T ? busesFor(X.T.id) : busesAll()).map(b => `<option value="${b.id}" ${f.bus === String(b.id) ? 'selected' : ''}>${esc(X.T ? b.name : b.label)}</option>`).join('')}</select>
       <select class="input" data-f="g"><option value="">الجنسان</option><option value="m" ${f.g === 'm' ? 'selected' : ''}>رجال</option><option value="f" ${f.g === 'f' ? 'selected' : ''}>نساء</option></select>
       <select class="input" data-f="st"><option value="">كل الحالات</option>${Object.entries(CSTATUS).map(([k, l]) => `<option value="${k}" ${f.st === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <label class="check small"><input type="checkbox" data-f="today" ${f.today ? 'checked' : ''}> نشط اليوم</label>
@@ -490,13 +498,13 @@ function vPeople(el) {
 }
 
 async function editContestant(c) {
-  const buses = Object.values(A.X.buses);
+  const buses = busesAll();
   const v = await dialog({
     title: c ? 'تعديل بيانات متسابق' : 'إضافة متسابق', ok: 'حفظ', fields: [
       { id: 'name', label: 'الاسم', required: true, value: c ? c.name : '' },
       { id: 'phone', label: 'الجوال', required: true, value: c ? displayPhone(c.phone) : '', dir: 'ltr', type: 'tel' },
       { id: 'gender', label: 'الجنس', type: 'select', value: c ? c.gender : 'm', options: [['m', 'رجل'], ['f', 'امرأة']] },
-      { id: 'bus_id', label: 'الباص', type: 'select', value: c ? c.bus_id : (buses[0] || {}).id, options: [['', '— اختر أو اكتب باصاً جديداً أدناه —'], ...buses.map(b => [b.id, b.name])] },
+      { id: 'bus_id', label: 'الباص', type: 'select', value: c ? c.bus_id : (buses[0] || {}).id, options: [['', '— اختر أو اكتب باصاً جديداً أدناه —'], ...buses.map(b => [b.id, b.label])] },
       { id: 'bus_name', label: 'أو باص جديد (اسم أو رقم)', placeholder: 'مثال: 4' },
       ...(c ? [] : [{ id: 'trip_id', label: 'الرحلة', type: 'select', value: A.trip || defaultTripId(), options: [['', '— بلا رحلة —'], ...A.X.trips.map(t => [t.id, t.name])] }])]
   });
@@ -584,17 +592,19 @@ async function openContestant(id) {
     const v = await askReason('تأكيد ثانٍ: اكتب سبب الحذف النهائي');
     await act('sl_admin_delete_contestant', { p_id: id, p_reason: v.reason }, 'حُذف المتسابق'); close();
   }, bg);
-  const busOpts = [['', '— بلا باص —'], ...Object.values(X.buses).map(b => [b.id, b.name])];
+  const busOpts = (tid) => [['', '— بلا باص —'], ...busesFor(tid).map(b => [b.id, b.name])];
   on('#c-addtrip', async () => {
+    const t0 = defaultTripId();
     const v = await dialog({ title: 'إضافة ' + esc(c.name) + ' لرحلة', ok: 'حفظ', fields: [
-      { id: 'trip', label: 'الرحلة', type: 'select', value: defaultTripId(), options: X.trips.map(t => [t.id, t.name]) },
-      { id: 'bus', label: 'الباص', type: 'select', value: c.bus_id || '', options: busOpts }] });
+      { id: 'trip', label: 'الرحلة', type: 'select', value: t0, options: X.trips.map(t => [t.id, t.name]) },
+      { id: 'bus', label: 'الباص', type: 'select', value: '', options: busOpts(t0) }],
+      onOpen: (form) => { form.elements.trip.onchange = () => { form.elements.bus.innerHTML = busOpts(form.elements.trip.value).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join(''); }; } });
     if (!v || !v.trip) return;
     await act('sl_admin_member', { p_action: 'set', p_trip: Number(v.trip), p_cid: id, p_bus: v.bus ? Number(v.bus) : null }, 'أُضيف للرحلة'); reopen();
   }, bg);
   $$('[data-mbus]', bg).forEach(b => b.onclick = guard(b, async () => {
     const m = c.memberships.find(x => String(x.trip_id) === b.dataset.mbus);
-    const v = await dialog({ title: 'الباص في ' + esc(X.tripById[m.trip_id].name), ok: 'حفظ', fields: [{ id: 'bus', label: 'الباص', type: 'select', value: m.bus_id || '', options: busOpts }] });
+    const v = await dialog({ title: 'الباص في ' + esc(X.tripById[m.trip_id].name), ok: 'حفظ', fields: [{ id: 'bus', label: 'الباص', type: 'select', value: m.bus_id || '', options: busOpts(m.trip_id) }] });
     if (!v) return;
     await act('sl_admin_member', { p_action: 'set', p_trip: m.trip_id, p_cid: id, p_bus: v.bus ? Number(v.bus) : null }, 'تم'); reopen();
   }));
@@ -852,7 +862,7 @@ async function drawScreen(rid) {
     <img class="ds-logo" src="${$('#logo').src}" alt="">
     <h1>${esc(A.cfg.identity.campaign_name)}</h1><h2>${esc(A.cfg.season.contest_name)} — ${esc(r.name)}</h2>
     ${r.trip_id && A.X.tripById[r.trip_id] && !r.name.includes(A.X.tripById[r.trip_id].name) ? `<div class="meta">${esc(A.X.tripById[r.trip_id].name)}</div>` : ''}
-    <div class="order" id="ds-order"></div><div class="slot" id="ds-slot">🎁</div><div class="meta" id="ds-meta">${fmt(r.eligible_count)} مؤهل · ${fmt(r.total_shares)} سهم</div>
+    <div class="order" id="ds-order"></div><div class="slot" id="ds-slot">🎁</div><div class="meta" id="ds-meta">${fmt(r.eligible_count)} مشارك في السحب</div>
     <div class="ds-actions"><button class="btn gold" id="ds-go">ابدأ السحب</button></div>
     <div class="revealed" id="ds-list"></div>`;
   document.body.appendChild(el);
@@ -879,8 +889,8 @@ async function drawScreen(rid) {
       step();
     });
     slot.className = 'slot win'; slot.textContent = w.name;
-    meta.textContent = `${w.bus_name || ''} · ${fmt(w.shares)} ${w.shares === 1 ? 'سهم' : 'أسهم'}`;
-    $('#ds-list', el).insertAdjacentHTML('beforeend', `<span><b>${i + 1}</b>${esc(w.name)} — ${esc(w.bus_name || '')}</span>`);
+    meta.textContent = 'مبارك 🎉';
+    $('#ds-list', el).insertAdjacentHTML('beforeend', `<span><b>${i + 1}</b>${esc(w.name)}</span>`);
     i++; rolling = false; go.disabled = false;
     go.textContent = i < winners.length ? 'الفائز التالي' : 'انتهى السحب 🎉 إغلاق';
   };
@@ -1201,13 +1211,37 @@ async function logoUpload(file) {
 }
 
 function busManager() {
-  const X = A.X;
-  return `<ul class="list">${Object.values(X.buses).map(b => `<li><span><b>${esc(b.name)}</b> <span class="small muted">${X.cs.filter(c => c.bus_id === b.id).length} متسابق</span></span>
-    <span class="row"><button class="btn sm ghost" data-ren="${b.id}">إعادة تسمية</button><button class="btn sm ghost" data-delbus="${b.id}">حذف</button></span></li>`).join('') || '<li class="muted">لا توجد باصات</li>'}</ul>
-    <div class="row" style="margin-top:10px"><input class="input" id="new-bus" placeholder="اسم أو رقم الباص" style="max-width:240px;min-height:42px"><button class="btn sm" id="add-bus">إضافة باص</button></div>`;
+  const X = A.X, cnt = {};
+  for (const [, , bid] of A.D.members || []) if (bid) cnt[bid] = (cnt[bid] || 0) + 1;
+  const groups = [...X.trips.map(t => ({ t, list: busesAll().filter(b => String(b.trip_id) === String(t.id)) })), { t: null, list: busesAll().filter(b => !b.trip_id) }].filter(g => g.list.length);
+  const tripSel = (b) => `<select class="input" data-btrip="${b.id}" style="width:auto;min-height:34px;padding:2px 8px">${X.trips.map(t => `<option value="${t.id}" ${String(t.id) === String(b.trip_id) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="" ${b.trip_id ? '' : 'selected'}>مشترك بين الرحلات</option></select>`;
+  const t0 = A.trip || defaultTripId() || '';
+  return `<div class="row" style="margin-bottom:12px;align-items:flex-end;gap:8px">
+      <label class="field" style="margin:0"><span>الرحلة</span><select class="input" id="br-trip" style="min-height:42px">${X.trips.map(t => `<option value="${t.id}" ${String(t.id) === String(t0) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="">مشترك بين الرحلات</option></select></label>
+      <label class="field" style="margin:0"><span>البادئة</span><input class="input" id="br-pre" value="باص" style="max-width:110px;min-height:42px"></label>
+      <label class="field" style="margin:0"><span>من</span><input class="input num" id="br-from" type="number" min="0" value="1" style="max-width:80px;min-height:42px"></label>
+      <label class="field" style="margin:0"><span>إلى</span><input class="input num" id="br-to" type="number" min="0" value="5" style="max-width:80px;min-height:42px"></label>
+      <button class="btn sm" id="br-add" style="min-height:42px">إضافة الباصات</button></div>
+    <p class="small muted" style="margin-top:-4px" id="br-hint"></p>
+    ${groups.map(g => `<h3 style="margin:14px 0 6px">${g.t ? esc(g.t.name) : 'باصات مشتركة بين الرحلات'} <span class="small muted">(${g.list.length})</span></h3>
+      <ul class="list">${g.list.map(b => `<li><span><b>${esc(b.name)}</b> <span class="small muted">${fmt(cnt[b.id] || 0)} معتمر</span></span>
+      <span class="row">${tripSel(b)}<button class="btn sm ghost" data-ren="${b.id}">إعادة تسمية</button><button class="btn sm ghost" data-delbus="${b.id}">حذف</button></span></li>`).join('')}</ul>`).join('') || '<p class="muted">لا توجد باصات</p>'}`;
 }
 function bindBuses(el) {
-  on('#add-bus', async () => { const n = $('#new-bus').value.trim(); if (!n) return; await act('sl_admin_bus', { p_action: 'add', p_id: null, p_name: n }, 'أُضيف الباص'); }, el);
+  const hint = () => { const h = $('#br-hint', el); if (!h) return; const a = Number($('#br-from', el).value), b = Number($('#br-to', el).value), p = $('#br-pre', el).value.trim();
+    h.textContent = b >= a ? `سيُضاف: ${p} ${a}${b > a ? ` … ${p} ${b}` : ''} (${b - a + 1} باص)، ويُتجاوز الموجود منها.` : 'رقم «إلى» يجب أن يكون أكبر من «من» أو يساويه.'; };
+  ['#br-from', '#br-to', '#br-pre'].forEach(s => { const i = $(s, el); if (i) i.oninput = hint; }); hint();
+  on('#br-add', async () => {
+    const a = Number($('#br-from', el).value), b = Number($('#br-to', el).value);
+    if (!(b >= a) || b - a > 99) return toast('نطاق غير صحيح (حتى 100 باص في المرة)', 'error');
+    const tv = $('#br-trip', el).value;
+    const r = await call('sl_admin_bus_range', { p_trip: tv ? Number(tv) : null, p_prefix: $('#br-pre', el).value.trim(), p_from: a, p_to: b });
+    toast(r.added ? `أُضيف ${r.added} باص` : 'كل الباصات موجودة مسبقاً', 'ok'); await load(true);
+  }, el);
+  $$('[data-btrip]', el).forEach(s => s.onchange = async () => {
+    try { await call('sl_admin_bus_trip', { p_id: Number(s.dataset.btrip), p_trip: s.value ? Number(s.value) : null }); toast('نُقل الباص', 'ok'); await load(true); }
+    catch (e) { toast(errMsg(e), 'error'); }
+  });
   $$('[data-ren]', el).forEach(b => b.onclick = guard(b, async () => {
     const bus = A.X.buses[b.dataset.ren]; const v = await dialog({ title: 'إعادة تسمية', fields: [{ id: 'n', label: 'الاسم', value: bus.name, required: true }] });
     if (v) await act('sl_admin_bus', { p_action: 'rename', p_id: bus.id, p_name: v.n }, 'تم');

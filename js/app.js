@@ -211,6 +211,13 @@ const ERR_PIN_SETUP = 'أنشئ رمزاً سرياً من 4 أرقام.';
 // الرحلات التي يمكن الانضمام إليها (جارية أو قادمة)
 const openTrips = () => ((S.pub && S.pub.trips) || []).filter(t => Date.parse(t.end_at) > nowS());
 const tripOption = (t) => `<option value="${t.id}">${esc(t.name)} — ${fmtDT(t.start_at)}</option>`;
+// باصات الرحلة المختارة فقط (باصاتها الخاصة + المشتركة)
+const busOptions = (tid) => '<option value="">اختر الباص</option>' + (((S.pub && S.pub.buses) || []).filter(b => tid && (!b.trip_id || String(b.trip_id) === String(tid))).map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join(''));
+function linkTripBus(tripSel, busSel) {
+  const t = $(tripSel), b = $(busSel); if (!t || !b) return;
+  const fill = () => { b.innerHTML = busOptions(t.value); b.disabled = !t.value; };
+  t.addEventListener('change', fill); fill();
+}
 
 function registerView(ph) {
   const buses = (S.pub && S.pub.buses) || [];
@@ -227,7 +234,7 @@ function registerView(ph) {
           <label><input type="radio" name="g" value="m"><span>رجل</span></label>
           <label><input type="radio" name="g" value="f"><span>امرأة</span></label></div></div>
         <label class="field"><span>رحلتك</span><select class="input" id="trip" required>${trips.length === 1 ? '' : '<option value="">اختر رحلتك</option>'}${trips.map(tripOption).join('')}</select></label>
-        <label class="field"><span>الباص</span><select class="input" id="bus" required><option value="">اختر الباص</option>${buses.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>الباص</span><select class="input" id="bus" required></select></label>
         ${pinOn ? pinField({ pin_enabled: true, pin_set: false }) : ''}${rememberField()}
         <div class="err" id="err"></div>
         <button class="btn block" id="go">تسجيل والدخول</button>
@@ -235,6 +242,7 @@ function registerView(ph) {
       </form>
     </div>`;
   $('#back').onclick = () => loginView(displayPhone(ph));
+  linkTripBus('#trip', '#bus');
   $('#f-reg').onsubmit = async (ev) => {
     ev.preventDefault();
     const phone = normalizePhone($('#rphone').value), g = (document.querySelector('input[name=g]:checked') || {}).value;
@@ -291,7 +299,7 @@ function phase() {
   const st = { ...(S.pub && S.pub.state || {}) };
   p.open = !!p.current && st.mode !== 'draft' && !st.paused && (me.status || 'active') === 'active';
   p.key = [p.current && p.current.id, p.next && p.next.id, p.last && p.last.id, p.open].join('|');
-  p.focus = p.current || p.last || p.next;          // الرحلة التي تُعرض أرقامها
+  p.focus = p.current || p.next || p.last;          // الرحلة التي تُعرض أرقامها: الجارية ثم القادمة (مسابقة جديدة) ثم الأخيرة
   return p;
 }
 
@@ -329,11 +337,11 @@ function buildMain(a, me) {
     ${d.announcement ? `<div class="card gold announce"><span class="ic">📣</span><div class="pre">${esc(d.announcement)}</div></div>` : ''}
     ${inactive ? `<div class="banner end">${me.status === 'withdrawn' ? 'تم تسجيلك منسحباً من المسابقة.' : 'حسابك خارج المسابقة.'} تواصل مع المشرف.</div>` : ''}
     <div class="card counter">
-      <div class="lbl">صلواتي</div>
+      <div class="lbl">${ph.focus ? `صلواتي في ${esc(ph.focus.name)}` : 'صلواتي'}</div>
       <div class="big num" id="n-total">0</div>
       <div class="mini-stats three">
         <div><b class="num" id="n-today">0</b><span>اليوم</span></div>
-        <div><b class="num" id="n-trip">0</b><span>${ph.focus ? 'في رحلتي' : 'في الرحلة'}</span></div>
+        <div><b class="num" id="n-trip">0</b><span>مجموع الرحلة</span></div>
         <div><b class="num" id="n-all">0</b><span>مجموع الحملة</span></div>
       </div>
       ${d.campaign_goal > 0 ? `<div class="goal"><div class="row between"><span>هدف الحملة</span><span class="num" id="n-goal"></span></div><div class="progress"><i id="p-goal"></i></div></div>` : ''}
@@ -378,7 +386,7 @@ function buildMain(a, me) {
   $('#wake').onclick = toggleWake;
   $('#switch').onclick = switchSheet;
   const mf = $('#f-manual'); if (mf) mf.onsubmit = submitManual;
-  const jf = $('#f-join'); if (jf) jf.onsubmit = submitJoin;
+  const jf = $('#f-join'); if (jf) { jf.onsubmit = submitJoin; linkTripBus('#j-trip', '#j-bus'); }
   if (S.prefs.anywhere && running && !inactive && !$('#focus')) openFocus();
   renderSync();
 }
@@ -395,6 +403,7 @@ function myNumbers() {
     total: contestantTotal(base, cfg) + u,
     today: (t.app || 0) + (t.adj || 0) + (inc ? (t.man || 0) : 0) + u,
     trip: tripValue(ft, cfg) + tu, tripDraw,
+    tripAll: Math.max((((tripCache(ph) || {}).total) || 0) + tu, tripValue(ft, cfg) + tu),
     drawTotal: contestantTotal(base, cfg, true) + u,
     all: Math.max(((S.pub && S.pub.cache && S.pub.cache.total) || 0) + u, contestantTotal(base, cfg) + u)
   };
@@ -403,8 +412,9 @@ function myNumbers() {
 function updateNumbers() {
   if (S.view !== 'main') return;
   const n = myNumbers(), cfg = S.cfg, set = (id, v) => { const el = $('#' + id); if (el) el.textContent = v; };
-  set('n-total', fmt(n.total)); set('n-today', fmt(n.today)); set('n-all', fmt(n.all)); set('n-trip', fmt(n.trip));
-  set('f-total', fmt(n.total)); set('f-today', fmt(n.today));
+  const mine = phase().focus ? n.trip : n.total;              // كل رحلة كأنها مسابقة جديدة
+  set('n-total', fmt(mine)); set('n-today', fmt(n.today)); set('n-all', fmt(n.all)); set('n-trip', fmt(n.tripAll));
+  set('f-total', fmt(mine)); set('f-today', fmt(n.today));
   if (cfg.display.campaign_goal > 0) {
     set('n-goal', `${fmt(n.all)} / ${fmt(cfg.display.campaign_goal)}`);
     const p = $('#p-goal'); if (p) p.style.width = pct(n.all, cfg.display.campaign_goal) + '%';
@@ -647,7 +657,7 @@ function joinCard() {
   const form = !reqs.some(r => r.status === 'pending') && trips.length && buses.length ? `<div class="card soft"><h3>مسافر معنا في رحلة قادمة؟</h3>
     ${approval ? '<p class="small muted" style="margin-top:-4px">أرسل طلب الانضمام، ويُفتح لك العداد بعد موافقة المشرف.</p>' : ''}
     <form id="f-join"><label class="field"><span>الرحلة</span><select class="input" id="j-trip" required>${trips.length === 1 ? '' : '<option value="">اختر الرحلة</option>'}${trips.map(tripOption).join('')}</select></label>
-    <label class="field"><span>الباص</span><select class="input" id="j-bus" required><option value="">اختر الباص</option>${buses.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>
+    <label class="field"><span>الباص</span><select class="input" id="j-bus" required></select></label>
     <button class="btn block" id="j-go">${approval ? 'إرسال طلب الانضمام' : 'انضم إلى الرحلة'}</button></form></div>` : '';
   return status + form;
 }
@@ -667,7 +677,9 @@ function rulesCard() {
   return t ? `<details class="card"><summary>شروط المسابقة والسحب</summary><div class="pre small" style="margin-top:10px">${esc(t)}</div></details>` : '';
 }
 function resultsCard() {
-  const r = { ...(S.pub && S.pub.results || {}), rounds: (S.pub && S.pub.rounds) || [] };
+  const f = phase().focus;
+  const mineRound = (x) => x.grand || (f && (x.trip_id != null ? String(x.trip_id) === String(f.id) : x.trip === f.name));
+  const r = { ...(S.pub && S.pub.results || {}), rounds: ((S.pub && S.pub.rounds) || []).filter(mineRound) };
   if (!r.rounds.length && !r.top) return '';
   const titles = { overall: 'الأكثر ذكراً', m: 'الأكثر ذكراً من الرجال', f: 'الأكثر ذكراً من النساء' };
   const lists = Object.entries(r.top || {}).filter(([, l]) => l.length).map(([k, l]) => `<h3>${titles[k] || k}</h3><ul class="list winners-list">${l.map(e => `<li><span class="medal">${e.rank}</span><span>${esc(e.name)}<div class="sub">${esc(e.bus || '')}</div></span></li>`).join('')}</ul>`).join('');
