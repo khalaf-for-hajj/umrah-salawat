@@ -54,8 +54,12 @@ function render() {
   const activeToday = T ? (days.find(d => d.d === D.today_key) || {}).active || 0 : D.overall.active_today;
   const maxB = Math.max(1, ...buses.map(b => b.total)), maxD = Math.max(1, ...days.map(d => d.total));
   const head = `🌿 *${D.contest}* — ${D.campaign}\n🕋 ${scope}`;
+  // مجموع كل رحلة انطلقت والمجموع الكلي للحملة (يظهر دائماً)
+  const now = Date.parse(D.server_now), started = D.trips.filter(t => Date.parse(t.start_at) <= now);
+  const sumAll = started.reduce((a, t) => a + (t.total || 0), 0), maxT = Math.max(1, ...started.map(t => t.total || 0));
 
   const texts = {
+    trips: `🌿 *${D.contest}* — ${D.campaign}\n\n🕋 *مجموع الرحلات*\n${started.map(t => `${t.name}: ${fmt(t.total)} صلاة (${fmt(t.participants)} مشارك)`).join('\n')}\n\n📿 المجموع الكلي للحملة: *${fmt(sumAll)}*\n\nاللهم صلِّ على محمد وآل محمد`,
     sum: `${head}\n\n📿 مجموع الصلوات: *${fmt(S.total)}*\n☀️ صلوات اليوم: *${fmt(S.today)}*\n👥 المشاركون: ${fmt(S.participants)} (النشطون اليوم ${fmt(activeToday)})\n${buses[0] && buses[0].total ? `🚌 الباص المتصدر: *${buses[0].name}* بـ ${fmt(buses[0].total)} صلاة\n` : ''}👤 المتصدر بالمجموع: *${leader(g)}* · بالمتوسط: *${leaderAvg(g)}*\n\nاللهم صلِّ على محمد وآل محمد`,
     buses: `${head}\n\n🚌 *ترتيب الباصات*\n${buses.map((b, i) => `${i + 1}. ${b.name}: ${fmt(b.total)} صلاة (${fmt(b.members)} مشارك، متوسط ${fmt(b.avg)})`).join('\n')}`,
     gender: `${head}\n\n👥 *الرجال والنساء*\nالرجال: ${fmt(g.m.total)} صلاة (${fmt(g.m.members)} مشارك، متوسط ${fmt(g.m.avg)})\nالنساء: ${fmt(g.f.total)} صلاة (${fmt(g.f.members)} مشاركة، متوسط ${fmt(g.f.avg)})\nالمتصدر بالمجموع: *${leader(g)}* · بالمتوسط: *${leaderAvg(g)}*`,
@@ -72,6 +76,11 @@ function render() {
       ${D.trips.map(t => `<option value="${t.id}" ${view === String(t.id) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
       <button class="btn sm ghost" id="refresh">تحديث</button></div>
     <p class="small muted">تعرض: <b>${esc(scope)}</b>${T ? ` (${fmtDT(T.start_at)} ← ${fmtDT(T.end_at)})` : ''} · حالة المسابقة: ${STATUS_LABELS[D.status] || D.status} · آخر تحديث ${new Date().toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}</p>
+
+    ${started.length ? `<div class="card"><h2>مجموع الرحلات والمجموع الكلي للحملة</h2>
+      ${started.map(t => `<div style="margin-bottom:10px"><div class="row between"><b>${esc(t.name)}${Date.parse(t.end_at) > now ? ' <span class="tag green">جارية</span>' : ''}</b><b class="num">${fmt(t.total)}</b></div>
+        <div class="bar"><i style="width:${pct(t.total || 0, maxT)}%"></i></div><div class="small muted">${fmt(t.participants)} مشارك</div></div>`).join('')}
+      <div class="row between" style="border-top:1px solid #eee5cf;padding-top:10px"><b>المجموع الكلي للحملة</b><b class="num" style="font-size:1.4rem;color:var(--deep, #1f5f56)">${fmt(sumAll)}</b></div>${share('trips')}</div>` : ''}
 
     <div class="card"><h2>الملخص</h2>
       <div class="tiles" style="margin:0">
