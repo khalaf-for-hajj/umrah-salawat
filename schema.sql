@@ -223,7 +223,10 @@ create table if not exists sl_trip_members (
 create index if not exists sl_trip_members_c on sl_trip_members(contestant_id);
 -- الباص يتبع رحلة (باصات خاصة لكل رحلة؛ الفارغ = مشترك)
 alter table sl_buses add column if not exists trip_id bigint references sl_trips(id) on delete cascade;
-alter table sl_buses drop constraint if exists sl_buses_name_is_test_key;
+do $$ declare k text; begin
+  for k in select conname from pg_constraint where conrelid = 'sl_buses'::regclass and contype = 'u' loop
+    execute format('alter table sl_buses drop constraint %I', k); end loop;
+end $$;
 create unique index if not exists sl_buses_uq on sl_buses(name, is_test, coalesce(trip_id, 0));
 -- طلبات الانضمام لرحلة جديدة (بموافقة المشرف)
 create table if not exists sl_trip_requests (
@@ -564,7 +567,7 @@ begin
     'buses', case when sl_bool(cfg, '{login,self_register}', true) or sl_bool(cfg, '{login,join_approval}', true)
                   then coalesce((select jsonb_agg(jsonb_build_object('id', b.id, 'name', b.name, 'trip_id', b.trip_id) order by b.sort, b.name)
                                  from sl_buses b left join sl_trips t on t.id = b.trip_id
-                                 where not b.is_test and (b.trip_id is null or t.end_at > now())), '[]'::jsonb)
+                                 where not b.is_test and b.trip_id is not null and t.end_at > now()), '[]'::jsonb)
                   else '[]'::jsonb end,
     -- جولات السحب التي نشرها المشرف (الأسماء والباصات فقط)
     'rounds', coalesce((select jsonb_agg(jsonb_build_object('name', r.name, 'trip', tr.name, 'trip_id', r.trip_id, 'grand', r.trip_id is null,
@@ -636,7 +639,7 @@ begin
   if length(btrim(coalesce(p_name, ''))) < 2 then return jsonb_build_object('error', 'name_required'); end if;
   if p_gender not in ('m', 'f') then return jsonb_build_object('error', 'gender_required'); end if;
   if not exists (select 1 from sl_trips where id = p_trip_id and not is_test and end_at > now()) then return jsonb_build_object('error', 'trip_required'); end if;
-  if not exists (select 1 from sl_buses where id = p_bus_id and not is_test and (trip_id is null or trip_id = p_trip_id)) then return jsonb_build_object('error', 'bus_required'); end if;
+  if not exists (select 1 from sl_buses where id = p_bus_id and not is_test and trip_id = p_trip_id) then return jsonb_build_object('error', 'bus_required'); end if;
   if not sl_rate_ok('rg:ip:' || sl_client_ip(), 15, interval '1 hour') then return jsonb_build_object('error', 'rate_limited'); end if;
   if exists (select 1 from sl_contestants where phone = ph) then return jsonb_build_object('error', 'phone_exists'); end if;
   if sl_bool(cfg, '{login,pin_enabled}', false) and coalesce(p_pin, '') !~ '^\d{4}$' then return jsonb_build_object('error', 'pin_invalid'); end if;
@@ -657,7 +660,7 @@ begin
   if not sl_bool(cfg, '{login,self_register}', true) and not sl_bool(cfg, '{login,join_approval}', true) then
     return jsonb_build_object('error', 'registration_closed'); end if;
   if not exists (select 1 from sl_trips where id = p_trip_id and not is_test and end_at > now()) then return jsonb_build_object('error', 'trip_required'); end if;
-  if not exists (select 1 from sl_buses where id = p_bus_id and not is_test and (trip_id is null or trip_id = p_trip_id)) then return jsonb_build_object('error', 'bus_required'); end if;
+  if not exists (select 1 from sl_buses where id = p_bus_id and not is_test and trip_id = p_trip_id) then return jsonb_build_object('error', 'bus_required'); end if;
   if exists (select 1 from sl_trip_members where trip_id = p_trip_id and contestant_id = cid) then
     return jsonb_build_object('ok', true, 'me', sl_me_json(cid)); end if;
   if sl_bool(cfg, '{login,join_approval}', true) then
@@ -1034,9 +1037,6 @@ begin
   if nm = '' then return null; end if;
   if nm ~ '^\d+$' then nm := 'باص ' || nm; end if;
   select id into bid from sl_buses where name = nm and is_test = p_test and trip_id is not distinct from p_trip;
-  if bid is null and p_trip is not null then
-    select id into bid from sl_buses where name = nm and is_test = p_test and trip_id is null;
-  end if;
   if bid is null then
     insert into sl_buses(name, is_test, sort, trip_id) values (nm, p_test, coalesce((select max(sort) + 1 from sl_buses), 1), p_trip) returning id into bid;
   end if;
@@ -1059,20 +1059,32 @@ end $$;
 -- إضافة باصات لرحلة بنطاق أرقام (مثال: باص 1 إلى باص 8)، ويُتجاوز الموجود
 create or replace function sl_admin_bus_range(p_trip bigint, p_prefix text, p_from int, p_to int) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare n int := 0; i int; nm text; pre text := btrim(coalesce(p_prefix, ''));
+declare n int := 0; moved int := 0; i int; nm text; pre text := btrim(coalesce(p_prefix, ''));
 begin
   perform sl_admin_email();
-  if p_trip is not null and not exists (select 1 from sl_trips where id = p_trip) then raise exception 'sl:trip_required'; end if;
+  if p_trip is null or not exists (select 1 from sl_trips where id = p_trip) then raise exception 'sl:trip_required'; end if;
   if p_from is null or p_to is null or p_from < 0 or p_to < p_from or p_to - p_from > 99 then raise exception 'sl:bad_range'; end if;
   for i in p_from..p_to loop
     nm := btrim(pre || ' ' || i);
-    if not exists (select 1 from sl_buses where name = nm and not is_test and trip_id is not distinct from p_trip) then
+    if not exists (select 1 from sl_buses where name = nm and not is_test and trip_id = p_trip) then
       insert into sl_buses(name, is_test, sort, trip_id) values (nm, false, i, p_trip); n := n + 1;
     end if;
   end loop;
+  -- معتمرو هذه الرحلة المسجلون على باص من رحلة أخرى يُنقلون إلى باص رحلتهم الذي يحمل الاسم نفسه
+  with fix as (
+    select m.trip_id, m.contestant_id, nb.id new_bus
+    from sl_trip_members m join sl_buses ob on ob.id = m.bus_id
+    join sl_buses nb on nb.name = ob.name and nb.trip_id = p_trip and not nb.is_test
+    where m.trip_id = p_trip and ob.trip_id is distinct from p_trip
+  ), u as (
+    update sl_trip_members m set bus_id = fix.new_bus from fix
+    where m.trip_id = fix.trip_id and m.contestant_id = fix.contestant_id returning m.contestant_id, fix.new_bus
+  ), c as (
+    update sl_contestants c set bus_id = u.new_bus from u where c.id = u.contestant_id returning 1
+  ) select count(*) into moved from c;
   perform sl_invalidate_cache();
-  perform sl_audit('bus_range', p_trip::text, jsonb_build_object('prefix', pre, 'from', p_from, 'to', p_to, 'added', n), null);
-  return jsonb_build_object('ok', true, 'added', n);
+  perform sl_audit('bus_range', p_trip::text, jsonb_build_object('prefix', pre, 'from', p_from, 'to', p_to, 'added', n, 'moved', moved), null);
+  return jsonb_build_object('ok', true, 'added', n, 'moved', moved);
 end $$;
 
 -- نقل باص إلى رحلة (أو جعله مشتركاً بين الرحلات)
@@ -1080,6 +1092,7 @@ create or replace function sl_admin_bus_trip(p_id bigint, p_trip bigint) returns
 language plpgsql security definer set search_path = public as $$
 begin
   perform sl_admin_email();
+  if p_trip is null or not exists (select 1 from sl_trips where id = p_trip) then raise exception 'sl:trip_required'; end if;
   update sl_buses set trip_id = p_trip where id = p_id;
   perform sl_invalidate_cache();
   perform sl_audit('bus_trip', p_id::text, jsonb_build_object('trip', p_trip), null);

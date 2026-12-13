@@ -212,7 +212,10 @@ const ERR_PIN_SETUP = 'أنشئ رمزاً سرياً من 4 أرقام.';
 const openTrips = () => ((S.pub && S.pub.trips) || []).filter(t => Date.parse(t.end_at) > nowS());
 const tripOption = (t) => `<option value="${t.id}">${esc(t.name)} — ${fmtDT(t.start_at)}</option>`;
 // باصات الرحلة المختارة فقط (باصاتها الخاصة + المشتركة)
-const busOptions = (tid) => '<option value="">اختر الباص</option>' + (((S.pub && S.pub.buses) || []).filter(b => tid && (!b.trip_id || String(b.trip_id) === String(tid))).map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join(''));
+const busOptions = (tid) => {
+  const all = (S.pub && S.pub.buses) || [], perTrip = all.some(b => b.trip_id != null);
+  return '<option value="">اختر الباص</option>' + all.filter(b => tid && (!perTrip || String(b.trip_id) === String(tid))).map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
+};
 function linkTripBus(tripSel, busSel) {
   const t = $(tripSel), b = $(busSel); if (!t || !b) return;
   const fill = () => { b.innerHTML = busOptions(t.value); b.disabled = !t.value; };

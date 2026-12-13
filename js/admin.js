@@ -217,7 +217,7 @@ async function act(name, params, ok = 'تم') { const r = await call(name, param
 // باصات رحلة معينة (باصاتها + المشتركة)، وكل الباصات مرتبة برحلاتها
 const busSortKey = (b) => [(A.X.tripById[b.trip_id] || { no: 0 }).no, b.sort || 0, b.name];
 const busSorted = (arr) => arr.sort((a, b) => { const x = busSortKey(a), y = busSortKey(b); return x[0] - y[0] || x[1] - y[1] || String(x[2]).localeCompare(String(y[2]), 'ar'); });
-const busesFor = (tid) => busSorted(Object.values(A.X.buses).filter(b => !b.trip_id || String(b.trip_id) === String(tid)));
+const busesFor = (tid) => busSorted(Object.values(A.X.buses).filter(b => String(b.trip_id) === String(tid)));
 const busesAll = () => busSorted(Object.values(A.X.buses));
 const busOptsFor = (tid, sel) => busesFor(tid).map(b => `<option value="${b.id}" ${String(b.id) === String(sel) ? 'selected' : ''}>${esc(b.name)}</option>`).join('');
 const tile = (v, l, cls = '') => `<div class="tile ${cls}"><b>${v}</b><span>${l}</span></div>`;
@@ -411,7 +411,7 @@ function bindRequests(el) {
 // ================= الباصات =================
 function busRows() {
   const X = A.X, used = new Set(X.act.map(c => c.bus_id));
-  const list = busesAll().filter(b => X.T ? (String(b.trip_id) === String(X.T.id) || used.has(b.id) || (!b.trip_id)) : true)
+  const list = busesAll().filter(b => X.T ? (String(b.trip_id) === String(X.T.id) || used.has(b.id)) : true)
     .map(b => ({ id: b.id, name: X.T ? b.name : b.label }));
   if (X.act.some(c => !c.bus_id)) list.push({ id: null, name: 'بدون باص' });
   return list.map(b => {
@@ -1213,17 +1213,18 @@ async function logoUpload(file) {
 function busManager() {
   const X = A.X, cnt = {};
   for (const [, , bid] of A.D.members || []) if (bid) cnt[bid] = (cnt[bid] || 0) + 1;
-  const groups = [...X.trips.map(t => ({ t, list: busesAll().filter(b => String(b.trip_id) === String(t.id)) })), { t: null, list: busesAll().filter(b => !b.trip_id) }].filter(g => g.list.length);
-  const tripSel = (b) => `<select class="input" data-btrip="${b.id}" style="width:auto;min-height:34px;padding:2px 8px">${X.trips.map(t => `<option value="${t.id}" ${String(t.id) === String(b.trip_id) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="" ${b.trip_id ? '' : 'selected'}>مشترك بين الرحلات</option></select>`;
+  const groups = [...X.trips.map(t => ({ t, list: busesAll().filter(b => String(b.trip_id) === String(t.id)) })), { t: null, list: busesAll().filter(b => !b.trip_id || !X.tripById[b.trip_id]) }].filter(g => g.list.length);
+  const tripSel = (b) => `<select class="input" data-btrip="${b.id}" style="width:auto;min-height:34px;padding:2px 8px">${b.trip_id && X.tripById[b.trip_id] ? '' : '<option value="" selected>— اختر رحلته —</option>'}${X.trips.map(t => `<option value="${t.id}" ${String(t.id) === String(b.trip_id) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`;
   const t0 = A.trip || defaultTripId() || '';
   return `<div class="row" style="margin-bottom:12px;align-items:flex-end;gap:8px">
-      <label class="field" style="margin:0"><span>الرحلة</span><select class="input" id="br-trip" style="min-height:42px">${X.trips.map(t => `<option value="${t.id}" ${String(t.id) === String(t0) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="">مشترك بين الرحلات</option></select></label>
+      <label class="field" style="margin:0"><span>الرحلة</span><select class="input" id="br-trip" style="min-height:42px">${X.trips.map(t => `<option value="${t.id}" ${String(t.id) === String(t0) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
       <label class="field" style="margin:0"><span>البادئة</span><input class="input" id="br-pre" value="باص" style="max-width:110px;min-height:42px"></label>
       <label class="field" style="margin:0"><span>من</span><input class="input num" id="br-from" type="number" min="0" value="1" style="max-width:80px;min-height:42px"></label>
       <label class="field" style="margin:0"><span>إلى</span><input class="input num" id="br-to" type="number" min="0" value="5" style="max-width:80px;min-height:42px"></label>
       <button class="btn sm" id="br-add" style="min-height:42px">إضافة الباصات</button></div>
     <p class="small muted" style="margin-top:-4px" id="br-hint"></p>
-    ${groups.map(g => `<h3 style="margin:14px 0 6px">${g.t ? esc(g.t.name) : 'باصات مشتركة بين الرحلات'} <span class="small muted">(${g.list.length})</span></h3>
+    <p class="small muted">لكل رحلة باصاتها الخاصة، ولا تظهر للمعتمر إلا باصات رحلته. يمكن تكرار الأسماء بين الرحلات (باص 1 في كل رحلة). عند إضافة باصات لرحلة يُنقل تلقائياً من سُجّل فيها على باص من رحلة أخرى إلى الباص الذي يحمل الاسم نفسه.</p>
+    ${groups.map(g => `<h3 style="margin:14px 0 6px">${g.t ? esc(g.t.name) : '⚠️ باصات بلا رحلة — اختر رحلة كل باص'} <span class="small muted">(${g.list.length})</span></h3>
       <ul class="list">${g.list.map(b => `<li><span><b>${esc(b.name)}</b> <span class="small muted">${fmt(cnt[b.id] || 0)} معتمر</span></span>
       <span class="row">${tripSel(b)}<button class="btn sm ghost" data-ren="${b.id}">إعادة تسمية</button><button class="btn sm ghost" data-delbus="${b.id}">حذف</button></span></li>`).join('')}</ul>`).join('') || '<p class="muted">لا توجد باصات</p>'}`;
 }
@@ -1234,12 +1235,13 @@ function bindBuses(el) {
   on('#br-add', async () => {
     const a = Number($('#br-from', el).value), b = Number($('#br-to', el).value);
     if (!(b >= a) || b - a > 99) return toast('نطاق غير صحيح (حتى 100 باص في المرة)', 'error');
-    const tv = $('#br-trip', el).value;
-    const r = await call('sl_admin_bus_range', { p_trip: tv ? Number(tv) : null, p_prefix: $('#br-pre', el).value.trim(), p_from: a, p_to: b });
-    toast(r.added ? `أُضيف ${r.added} باص` : 'كل الباصات موجودة مسبقاً', 'ok'); await load(true);
+    const tv = $('#br-trip', el).value; if (!tv) return toast('اختر الرحلة', 'error');
+    const r = await call('sl_admin_bus_range', { p_trip: Number(tv), p_prefix: $('#br-pre', el).value.trim(), p_from: a, p_to: b });
+    toast((r.added ? `أُضيف ${r.added} باص` : 'كل الباصات موجودة مسبقاً') + (r.moved ? ` · نُقل ${r.moved} معتمر إلى باصات رحلتهم` : ''), 'ok'); await load(true);
   }, el);
   $$('[data-btrip]', el).forEach(s => s.onchange = async () => {
-    try { await call('sl_admin_bus_trip', { p_id: Number(s.dataset.btrip), p_trip: s.value ? Number(s.value) : null }); toast('نُقل الباص', 'ok'); await load(true); }
+    if (!s.value) return;
+    try { await call('sl_admin_bus_trip', { p_id: Number(s.dataset.btrip), p_trip: Number(s.value) }); toast('نُقل الباص', 'ok'); await load(true); }
     catch (e) { toast(errMsg(e), 'error'); }
   });
   $$('[data-ren]', el).forEach(b => b.onclick = guard(b, async () => {
