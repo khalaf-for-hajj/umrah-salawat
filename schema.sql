@@ -222,6 +222,18 @@ create table if not exists sl_trip_members (
   primary key (trip_id, contestant_id)
 );
 create index if not exists sl_trip_members_c on sl_trip_members(contestant_id);
+-- طلبات الانضمام لرحلة جديدة (بموافقة المشرف)
+create table if not exists sl_trip_requests (
+  id bigserial primary key,
+  trip_id bigint not null references sl_trips(id) on delete cascade,
+  contestant_id uuid not null references sl_contestants(id) on delete cascade,
+  bus_id bigint references sl_buses(id) on delete set null,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  created_at timestamptz not null default now(),
+  decided_at timestamptz,
+  decided_by text,
+  unique (trip_id, contestant_id)
+);
 -- كاش مجموع كل معتمر في كل رحلة (يُحسب من سجل الحركات)
 create table if not exists sl_trip_totals (
   contestant_id uuid not null references sl_contestants(id) on delete cascade,
@@ -245,7 +257,7 @@ insert into sl_settings(key, value) values
   "identity": {"campaign_name": "حملة الخلف", "primary_color": "#3d8f82", "gold_color": "#c9a24b"},
   "season": {"type": "umrah", "contest_name": "مسابقة الصلاة على محمد وآل محمد", "page_title": "", "welcome": "", "dhikr": "اللهم صل على محمد وآل محمد"},
   "schedule": {"day_start_hour": 0},
-  "login": {"self_register": true, "pin_enabled": false, "remember_days": 30},
+  "login": {"self_register": true, "join_approval": true, "pin_enabled": false, "remember_days": 30},
   "speed": {"min_interval_ms": 1500, "daily_cap_enabled": false, "daily_cap": 30000, "max_batch": 2000, "max_offline_hours": 6, "grace_minutes": 60, "batch_seconds": 20, "public_refresh_seconds": 30},
   "review": {"reject_ratio_enabled": true, "reject_ratio_pct": 25, "reject_min_sample": 100, "daily_rate_enabled": false, "daily_rate": 20000, "robotic_enabled": true, "robotic_min_presses": 200, "robotic_stdev_ms": 15},
   "manual": {"enabled": false, "max_per_entry": 1000, "max_per_day": 5000, "require_approval": true, "include_in_totals": true},
@@ -515,7 +527,12 @@ begin
                 order by tr.start_at)
               from sl_trip_members m join sl_trips tr on tr.id = m.trip_id left join sl_buses b on b.id = m.bus_id
               left join sl_trip_totals tt on tt.contestant_id = m.contestant_id and tt.trip_id = m.trip_id
-              where m.contestant_id = p_id), '[]'::jsonb));
+              where m.contestant_id = p_id), '[]'::jsonb),
+    -- طلبات الانضمام لرحلات لم تنتهِ ولم يُقبل فيها بعد
+    'requests', coalesce((select jsonb_agg(jsonb_build_object('trip_id', r.trip_id, 'trip', tr.name, 'status', r.status) order by tr.start_at)
+              from sl_trip_requests r join sl_trips tr on tr.id = r.trip_id
+              where r.contestant_id = p_id and r.status <> 'approved' and tr.end_at > now()
+                and not exists (select 1 from sl_trip_members m where m.trip_id = r.trip_id and m.contestant_id = p_id)), '[]'::jsonb));
   if p_full then
     res := res || jsonb_build_object(
       'days', coalesce((select jsonb_agg(jsonb_build_object('d', day_date, 'app', app_count, 'man', manual_count, 'adj', adj_count) order by day_date)
@@ -630,11 +647,21 @@ end $$;
 -- انضمام معتمر مسجل إلى رحلة قادمة (لمن يسافر أكثر من مرة)
 create or replace function sl_join_trip(p_token text, p_trip_id bigint, p_bus_id bigint) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare cid uuid := sl_session(p_token);
+declare cid uuid := sl_session(p_token); cfg jsonb := sl_cfg();
 begin
-  if not sl_bool(sl_cfg(), '{login,self_register}', true) then return jsonb_build_object('error', 'registration_closed'); end if;
+  if not sl_bool(cfg, '{login,self_register}', true) and not sl_bool(cfg, '{login,join_approval}', true) then
+    return jsonb_build_object('error', 'registration_closed'); end if;
   if not exists (select 1 from sl_trips where id = p_trip_id and not is_test and end_at > now()) then return jsonb_build_object('error', 'trip_required'); end if;
   if not exists (select 1 from sl_buses where id = p_bus_id and not is_test) then return jsonb_build_object('error', 'bus_required'); end if;
+  if exists (select 1 from sl_trip_members where trip_id = p_trip_id and contestant_id = cid) then
+    return jsonb_build_object('ok', true, 'me', sl_me_json(cid)); end if;
+  if sl_bool(cfg, '{login,join_approval}', true) then
+    if not sl_rate_ok('jr:' || cid, 10, interval '1 hour') then return jsonb_build_object('error', 'rate_limited'); end if;
+    insert into sl_trip_requests(trip_id, contestant_id, bus_id) values (p_trip_id, cid, p_bus_id)
+    on conflict (trip_id, contestant_id) do update set bus_id = excluded.bus_id, created_at = now()
+      where sl_trip_requests.status = 'pending';
+    return jsonb_build_object('error', 'join_pending', 'pending', true, 'me', sl_me_json(cid));
+  end if;
   insert into sl_trip_members(trip_id, contestant_id, bus_id, created_by) values (p_trip_id, cid, p_bus_id, 'self')
   on conflict (trip_id, contestant_id) do update set bus_id = excluded.bus_id;
   update sl_contestants set bus_id = p_bus_id where id = cid;
@@ -1537,6 +1564,7 @@ begin
   delete from sl_adjustments where true;
   delete from sl_daily where true;
   delete from sl_trip_totals where true;
+  delete from sl_trip_requests where true;
   delete from sl_sessions where true;             -- تُلغى كل الجلسات: لا تصل ضغطات قديمة للموسم الجديد
   delete from sl_rate_limits where true;
   delete from sl_contestants where is_test;
@@ -1754,6 +1782,45 @@ end $$;
 revoke all on function sl_admin_calib_live(bigint) from public, anon, authenticated;
 grant execute on function sl_admin_calib_live(bigint) to authenticated;
 
+-- طلبات الانضمام (للمشرف)
+create or replace function sl_admin_trip_requests() returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform sl_admin_email();
+  return coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'trip_id', r.trip_id, 'trip', t.name, 'cid', r.contestant_id, 'name', c.name,
+            'phone', c.phone, 'gender', c.gender, 'bus_id', r.bus_id, 'bus', b.name, 'status', r.status, 'at', r.created_at,
+            'decided_at', r.decided_at, 'by', r.decided_by,
+            'prev', (select string_agg(t2.name, '، ' order by t2.start_at) from sl_trip_members m2 join sl_trips t2 on t2.id = m2.trip_id where m2.contestant_id = r.contestant_id))
+            order by (r.status = 'pending') desc, r.created_at desc)
+          from sl_trip_requests r join sl_trips t on t.id = r.trip_id join sl_contestants c on c.id = r.contestant_id
+          left join sl_buses b on b.id = r.bus_id
+          where r.status = 'pending' or r.decided_at > now() - interval '30 days'), '[]'::jsonb);
+end $$;
+
+-- قبول أو رفض طلب (p_bus اختياري لتغيير الباص عند القبول)
+create or replace function sl_admin_trip_request(p_id bigint, p_decision text, p_bus bigint default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare em text := sl_admin_email(); r sl_trip_requests;
+begin
+  if p_decision not in ('approve', 'reject') then raise exception 'bad_decision'; end if;
+  select * into r from sl_trip_requests where id = p_id for update;
+  if not found then raise exception 'not_found'; end if;
+  if p_decision = 'approve' then
+    insert into sl_trip_members(trip_id, contestant_id, bus_id, created_by) values (r.trip_id, r.contestant_id, coalesce(p_bus, r.bus_id), 'request')
+    on conflict (trip_id, contestant_id) do update set bus_id = excluded.bus_id;
+    update sl_contestants set bus_id = coalesce(p_bus, r.bus_id, bus_id) where id = r.contestant_id;
+  else
+    delete from sl_trip_members where trip_id = r.trip_id and contestant_id = r.contestant_id and created_by = 'request'
+      and not exists (select 1 from sl_trip_totals tt where tt.trip_id = r.trip_id and tt.contestant_id = r.contestant_id);
+  end if;
+  update sl_trip_requests set status = case when p_decision = 'approve' then 'approved' else 'rejected' end,
+    bus_id = coalesce(p_bus, bus_id), decided_at = now(), decided_by = em where id = p_id;
+  perform sl_invalidate_cache();
+  perform sl_audit('trip_request_' || p_decision, r.contestant_id::text, jsonb_build_object('trip', r.trip_id, 'bus', coalesce(p_bus, r.bus_id)), null);
+  return jsonb_build_object('ok', true);
+end $$;
+
+
 -- ===================== الأمان: RLS والصلاحيات =====================
 
 do $$
@@ -1761,7 +1828,7 @@ declare t text;
 begin
   foreach t in array array['sl_admins','sl_settings','sl_buses','sl_contestants','sl_sessions','sl_batches','sl_manual_entries',
     'sl_adjustments','sl_daily','sl_public_cache','sl_rate_limits','sl_audit_log','sl_overrides','sl_results_snapshot',
-    'sl_draw_rounds','sl_draw_entries','sl_draw_winners','sl_trips','sl_trip_members','sl_trip_totals'] loop
+    'sl_draw_rounds','sl_draw_entries','sl_draw_winners','sl_trips','sl_trip_members','sl_trip_totals','sl_trip_requests'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists sl_admin_all on %I', t);
     -- القراءة والكتابة الكاملة للمشرف فقط (المتسابق يتعامل عبر الدوال)
@@ -1795,7 +1862,7 @@ grant execute on function sl_admin_whoami(), sl_admin_dump(boolean), sl_admin_co
   sl_admin_manual(bigint, text, text), sl_admin_override(uuid, text, text), sl_admin_import(jsonb, text),
   sl_draw_preview(text, boolean, bigint, boolean), sl_run_draw(text, int, text, boolean, bigint, boolean), sl_round_entries(bigint), sl_cancel_draw(bigint, text),
   sl_replace_winner(bigint, text), sl_admin_winner_mark(bigint, text, boolean),
-  sl_admin_simulate(), sl_admin_delete_test(), sl_admin_reset(jsonb)
+  sl_admin_simulate(), sl_admin_delete_test(), sl_admin_reset(jsonb), sl_admin_trip_requests(), sl_admin_trip_request(bigint, text, bigint)
   to authenticated;
 
 -- تحديث مخطط واجهة PostgREST

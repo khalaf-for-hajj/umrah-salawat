@@ -106,6 +106,7 @@ async function refreshPublic() {
     S.pub = p; LS.set('um_pub', p); S.online = true;
     applyPub(); if (logoChanged) loadLogo();
     if (S.view === 'main') renderMain();
+    if (S.view === 'main' && ((S.me && S.me.requests) || []).some(r => r.status === 'pending')) refreshMe();
   } catch (e) { if (e.network) { S.online = false; renderSync(); } }
 }
 function schedulePublic() {
@@ -299,7 +300,7 @@ function renderMain() {
   const cfg = S.cfg, me = S.me || { name: a.name, bus_name: a.bus };
   const ph = phase(); S.phaseKey = ph.key;
   // نعيد بناء الشاشة فقط إذا تغيرت الإعدادات أو الحالة، وإلا نحدّث الأرقام
-  const sig = JSON.stringify([S.status, ph.key, cfg, S.pub && S.pub.results, S.pub && S.pub.rounds, S.pub && S.pub.trips, me.status, (me.trips || []).map(t => t.id + ':' + t.bus_id), (me.days || []).length, (me.manual || []).map(m => m.status + m.count), S.prefs, curDay(), S.pub && S.pub.cache && S.pub.cache.trips && S.pub.cache.trips.map(t => t.buses)]);
+  const sig = JSON.stringify([S.status, ph.key, cfg, S.pub && S.pub.results, S.pub && S.pub.rounds, S.pub && S.pub.trips, me.status, (me.trips || []).map(t => t.id + ':' + t.bus_id), (me.requests || []).map(r => r.trip_id + r.status), (me.days || []).length, (me.manual || []).map(m => m.status + m.count), S.prefs, curDay(), S.pub && S.pub.cache && S.pub.cache.trips && S.pub.cache.trips.map(t => t.buses)]);
   if (sig !== S.viewSig) { S.viewSig = sig; buildMain(a, me); }
   updateNumbers();
 }
@@ -634,20 +635,28 @@ function historyCard() {
     }).join('')}</ul></details>`;
   }).join('');
 }
-// الانضمام إلى رحلة قادمة (لمن انتهت رحلته أو لم يُسجَّل في رحلة)
+// الانضمام إلى رحلة قادمة (لمن انتهت رحلته أو لم يُسجَّل في رحلة): طلب ينتظر موافقة المشرف
 function joinCard() {
-  const trips = openTrips(), buses = (S.pub && S.pub.buses) || [];
-  if (!S.cfg.login.self_register || !trips.length || !buses.length) return '';
-  return `<div class="card soft"><h3>مسافر في رحلة قادمة؟</h3>
+  const L = S.cfg.login, approval = L.join_approval !== false, reqs = (S.me && S.me.requests) || [];
+  if (!approval && !L.self_register) return '';
+  const busy = new Set(reqs.map(r => String(r.trip_id)));
+  const trips = openTrips().filter(t => !busy.has(String(t.id))), buses = (S.pub && S.pub.buses) || [];
+  const status = reqs.map(r => r.status === 'pending'
+    ? `<div class="banner wait">طلبك للانضمام إلى «${esc(r.trip)}» بانتظار موافقة المشرف. يُفتح لك العداد تلقائياً بعد الموافقة 🌿</div>`
+    : `<div class="banner end">لم يُعتمد طلبك للانضمام إلى «${esc(r.trip)}». للاستفسار تواصل مع المشرف.</div>`).join('');
+  const form = !reqs.some(r => r.status === 'pending') && trips.length && buses.length ? `<div class="card soft"><h3>مسافر معنا في رحلة قادمة؟</h3>
+    ${approval ? '<p class="small muted" style="margin-top:-4px">أرسل طلب الانضمام، ويُفتح لك العداد بعد موافقة المشرف.</p>' : ''}
     <form id="f-join"><label class="field"><span>الرحلة</span><select class="input" id="j-trip" required>${trips.length === 1 ? '' : '<option value="">اختر الرحلة</option>'}${trips.map(tripOption).join('')}</select></label>
     <label class="field"><span>الباص</span><select class="input" id="j-bus" required><option value="">اختر الباص</option>${buses.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>
-    <button class="btn block" id="j-go">انضم إلى الرحلة</button></form></div>`;
+    <button class="btn block" id="j-go">${approval ? 'إرسال طلب الانضمام' : 'انضم إلى الرحلة'}</button></form></div>` : '';
+  return status + form;
 }
 async function submitJoin(ev) {
   ev.preventDefault();
   const btn = $('#j-go'); btn.classList.add('busy');
   try {
     const r = await rpc('sl_join_trip', { p_token: Q().token || activeAcc().token, p_trip_id: Number($('#j-trip').value), p_bus_id: Number($('#j-bus').value) });
+    if (r.pending) { S.me = { ...S.me, requests: r.me.requests }; LS.set('um_me_' + activeCid(), S.me); toast('أُرسل طلبك، وسيُفتح العداد بعد موافقة المشرف 🌿', 'ok'); return renderMain(); }
     if (r.error) return toast(errMsg(r.error), 'error');
     S.me = r.me; LS.set('um_me_' + activeCid(), r.me);
     toast('تم تسجيلك في الرحلة 🌿', 'ok'); renderMain();

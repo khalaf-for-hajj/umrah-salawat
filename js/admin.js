@@ -92,7 +92,9 @@ async function signOut() { await A.sb.auth.signOut(); location.reload(); }
 // ================= البيانات =================
 async function load(force = false) {
   try {
+    const rq = call('sl_admin_trip_requests').catch(() => A.REQ || []);
     A.D = await call('sl_admin_dump', { p_test: A.test });
+    A.REQ = await rq;
     A.lastAt = Date.now();
     compute();
     // لا نعيد بناء الشاشة أثناء الكتابة أو في الإعدادات/الأدوات أو مع نافذة مفتوحة
@@ -173,7 +175,8 @@ async function logo() {
 function renderTabs() {
   const t = $('#tabs'); t.classList.remove('hidden');
   const pend = A.X.cs.filter(c => c.review_status === 'pending').length + (A.D.manual || []).filter(m => m.status === 'pending').length;
-  t.innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" class="${A.tab === k ? 'on' : ''}">${l}${k === 'review' && pend ? `<span class="badge">${pend}</span>` : ''}</button>`).join('');
+  const reqPend = (A.REQ || []).filter(r => r.status === 'pending').length;
+  t.innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" class="${A.tab === k ? 'on' : ''}">${l}${k === 'review' && pend ? `<span class="badge">${pend}</span>` : ''}${k === 'trips' && reqPend ? `<span class="badge">${reqPend}</span>` : ''}</button>`).join('');
   $$('[data-tab]', t).forEach(b => b.onclick = () => { A.tab = b.dataset.tab; sessionStorage.setItem('um_admin_tab', A.tab); if (A.tab === 'settings') A.draft = null; render(); scrollTo(0, 0); });
 }
 function render() {
@@ -317,7 +320,7 @@ const RAJAB_1448 = [['الرحلة الأولى', '2026-12-10T15:30', '2026-12-1
 function vTrips(el) {
   const X = A.X, now = X.now;
   const suggest = !X.trips.length && !A.test && now < Date.parse('2027-01-09T05:00:00Z');
-  el.innerHTML = `${controlCard()}
+  el.innerHTML = `${controlCard()}${requestsCard()}
     <div class="card"><div class="row between"><h2 style="margin:0">الرحلات (${X.trips.length})</h2><button class="btn sm no-print" id="add-trip">+ إضافة رحلة</button></div>
       <p class="small muted">يُفتح زر الصلاة لكل معتمر من موعد انطلاق رحلته إلى موعد عودتها فقط، ثم يُقفل وتبقى صلواته محفوظة. المواعيد بتوقيت الرياض.</p>
       ${suggest ? `<div class="banner wait">لا توجد رحلات بعد. <button class="btn sm gold" id="rajab">إضافة رحلات رجب 1448 المقترحة (5 رحلات)</button>
@@ -331,7 +334,7 @@ function vTrips(el) {
           ${lb === 'قادمة' ? `<button class="btn sm ghost" data-tstart="${t.id}">ابدأ الآن</button>` : ''}
           ${lb === 'جارية' ? `<button class="btn sm ghost" data-tend="${t.id}">أنهِ الآن</button>` : ''}
           <button class="btn sm ghost" data-tedit="${t.id}">تعديل</button><button class="btn sm ghost" data-tdel="${t.id}">حذف</button></div></td></tr>`; }).join('') || '<tr><td colspan="9" class="muted center">لا توجد رحلات</td></tr>'}</tbody></table></div></div>`;
-  bindControl(el);
+  bindControl(el); bindRequests(el);
   const tripForm = async (t) => {
     const v = await dialog({ title: t ? 'تعديل رحلة' : 'إضافة رحلة', ok: 'حفظ', fields: [
       { id: 'name', label: 'اسم الرحلة', required: true, value: t ? t.name : `الرحلة ${X.trips.length + 1}` },
@@ -364,6 +367,39 @@ function vTrips(el) {
     if (!await confirmBox('حذف رحلة', `حذف «${esc(t.name)}» وإلغاء تسجيل ${fmt(t.members)} معتمر فيها؟ ${t.total ? '<br><b>فيها صلوات مسجلة، ولن يُسمح بالحذف.</b>' : ''}`, true)) return;
     await act('sl_admin_trip', { p_action: 'delete', p: { id: t.id } }, 'حُذفت الرحلة');
   }));
+}
+
+// طلبات الانضمام لرحلة جديدة من معتمرين مسجلين
+function requestsCard() {
+  const R = A.REQ || [], pend = R.filter(r => r.status === 'pending'), done = R.filter(r => r.status !== 'pending');
+  if (!R.length) return '';
+  const buses = Object.values(A.X.buses);
+  const busSel = (r) => `<select class="input" data-rbus="${r.id}" style="min-height:36px;padding:4px 8px">${buses.map(b => `<option value="${b.id}" ${b.id === r.bus_id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>`;
+  return `<div class="card" id="reqs"><div class="row between"><h2 style="margin:0">طلبات الانضمام لرحلة جديدة ${pend.length ? `<span class="tag amber">${pend.length} بانتظار الموافقة</span>` : ''}</h2>
+      ${pend.length > 1 ? '<button class="btn sm" id="req-all">قبول الكل</button>' : ''}</div>
+    <p class="small muted">معتمرون مسجلون طلبوا الانضمام لرحلة قادمة. اقبل من سيسافر معكم فعلاً، فيُفتح له العداد في موعد رحلته. تستطيع تغيير الباص قبل القبول.</p>
+    ${pend.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>المعتمر</th><th>الجوال</th><th>رحلاته السابقة</th><th>الرحلة المطلوبة</th><th>الباص</th><th>وقت الطلب</th><th></th></tr></thead>
+      <tbody>${pend.map(r => `<tr><td><b>${esc(r.name)}</b> <span class="muted small">${r.gender === 'f' ? 'امرأة' : 'رجل'}</span></td><td dir="ltr" class="small">${esc(displayPhone(r.phone))}</td>
+        <td class="small">${esc(r.prev || '—')}</td><td><b>${esc(r.trip)}</b></td><td>${busSel(r)}</td><td class="small">${fmtDT(r.at)}</td>
+        <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm" data-rok="${r.id}">قبول</button><button class="btn sm ghost" data-rno="${r.id}">رفض</button></div></td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="muted small">لا توجد طلبات معلّقة.</p>'}
+    ${done.length ? `<details style="margin-top:8px"><summary class="small">آخر القرارات (${done.length})</summary><div class="tbl-wrap"><table class="tbl"><tbody>${done.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.trip)}</td><td>${esc(r.bus || '—')}</td>
+      <td><span class="tag ${r.status === 'approved' ? 'green' : 'red'}">${r.status === 'approved' ? 'مقبول' : 'مرفوض'}</span></td><td class="small">${fmtDT(r.decided_at)}</td><td class="small muted">${esc(r.by || '')}</td>
+      <td>${r.status === 'rejected' ? `<button class="btn sm ghost" data-rok="${r.id}">قبول</button>` : ''}</td></tr>`).join('')}</tbody></table></div></details>` : ''}</div>`;
+}
+function bindRequests(el) {
+  const bus = (id) => { const s = $(`[data-rbus="${id}"]`, el); return s ? Number(s.value) : null; };
+  $$('[data-rok]', el).forEach(b => b.onclick = guard(b, () => act('sl_admin_trip_request', { p_id: Number(b.dataset.rok), p_decision: 'approve', p_bus: bus(b.dataset.rok) }, 'قُبل الطلب، ويُفتح له العداد في موعد رحلته')));
+  $$('[data-rno]', el).forEach(b => b.onclick = guard(b, async () => {
+    const r = (A.REQ || []).find(x => String(x.id) === b.dataset.rno);
+    if (await confirmBox('رفض الطلب', `رفض طلب ${esc(r.name)} للانضمام إلى «${esc(r.trip)}»؟`, true)) await act('sl_admin_trip_request', { p_id: r.id, p_decision: 'reject' }, 'رُفض الطلب');
+  }));
+  on('#req-all', async () => {
+    const pend = (A.REQ || []).filter(r => r.status === 'pending');
+    if (!await confirmBox('قبول الكل', `قبول ${pend.length} طلبات انضمام بالباصات المختارة؟`)) return;
+    for (const r of pend) await call('sl_admin_trip_request', { p_id: r.id, p_decision: 'approve', p_bus: bus(r.id) });
+    toast(`قُبلت ${pend.length} طلبات`, 'ok'); await load(true);
+  }, el);
 }
 
 // ================= الباصات =================
@@ -1076,7 +1112,7 @@ function vSettings(el) {
     ${sec('season', 'الموسم والنصوص', `<div class="form-grid">${S('season.type', 'الموسم', [['umrah', 'عمرة'], ['hajj', 'حج'], ['custom', 'مخصص']])}${T('season.contest_name', 'اسم المسابقة')}${T('season.dhikr', 'نص الذكر على الزر')}
       ${T('season.page_title', 'عنوان الصفحة (اتركه فارغاً للنص الافتراضي للموسم)', { ph: seas.page_title })}${AR('season.welcome', 'رسالة الترحيب (اتركها فارغة للنص الافتراضي)', { ph: seas.welcome })}</div>`)}
     ${sec('schedule', 'حالة المسابقة والأيام', `<p class="small muted">مواعيد الانطلاق والعودة لكل رحلة تُضبط من تبويب «الرحلات».</p><div class="form-grid">${N('schedule.day_start_hour', 'ساعة بداية اليوم (0 = منتصف الليل)', { min: 0 })}</div>${controlCard()}`)}
-    ${sec('login', 'الدخول والتسجيل', `${B('login.self_register', 'السماح بالتسجيل الذاتي للأرقام غير المسجلة')}${B('login.pin_enabled', 'طلب رمز سري من 4 أرقام (يضعه المتسابق عند أول دخول)')}<div class="form-grid">${N('login.remember_days', 'مدة جلسة «تذكرني» بالأيام', { min: 1 })}</div>`)}
+    ${sec('login', 'الدخول والتسجيل', `${B('login.self_register', 'السماح بالتسجيل الذاتي للأرقام غير المسجلة (المعتمرون الجدد)')}${B('login.join_approval', 'انضمام معتمر مسجل سابقاً إلى رحلة جديدة يحتاج موافقة المشرف (طلب انضمام)')}${B('login.pin_enabled', 'طلب رمز سري من 4 أرقام (يضعه المتسابق عند أول دخول)')}<div class="form-grid">${N('login.remember_days', 'مدة جلسة «تذكرني» بالأيام', { min: 1 })}</div>`)}
     ${sec('speed', 'السرعة ومنع التلاعب', `<label class="field"><span>الحد الأدنى للفاصل بين ضغطتين</span><div class="range-row"><input type="range" min="200" max="4000" step="50" data-p="speed.min_interval_ms" data-t="num" value="${g('speed.min_interval_ms')}" id="iv"><b class="num" id="iv-out"></b></div></label>
       <div class="form-grid">${N('speed.max_batch', 'سقف الدفعة الواحدة', { min: 1 })}${N('speed.max_offline_hours', 'أقصى مدة انقطاع مقبولة (ساعات)', { min: 1, step: 0.5 })}${N('speed.grace_minutes', 'مهلة المزامنة بعد عودة الرحلة/الإيقاف (دقائق)')}
       ${N('speed.batch_seconds', 'الإرسال كل (ثوانٍ)', { min: 5 })}${N('speed.public_refresh_seconds', 'تحديث مجموع الحملة كل (ثوانٍ)', { min: 10 })}${N('speed.daily_cap', 'السقف اليومي لكل متسابق')}</div>${B('speed.daily_cap_enabled', 'تفعيل السقف اليومي')}
