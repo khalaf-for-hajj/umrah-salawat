@@ -9,7 +9,7 @@ export const DEFAULT_CONFIG = {
   speed: { min_interval_ms: 1500, daily_cap_enabled: false, daily_cap: 30000, max_batch: 2000, max_offline_hours: 6, grace_minutes: 60, batch_seconds: 20, public_refresh_seconds: 30 },
   review: { reject_ratio_enabled: true, reject_ratio_pct: 25, reject_min_sample: 100, daily_rate_enabled: false, daily_rate: 20000, robotic_enabled: true, robotic_min_presses: 200, robotic_stdev_ms: 15 },
   manual: { enabled: false, max_per_entry: 1000, max_per_day: 5000, require_approval: true, include_in_totals: true },
-  display: { show_bus_ranking: false, show_gender: false, show_shares: true, campaign_goal: 0, announcement: '', rules_text: '', withdrawn_in_total: true },
+  display: { show_bus_ranking: false, show_gender: false, show_trip_totals: true, show_shares: true, campaign_goal: 0, announcement: '', rules_text: '', withdrawn_in_total: true },
   results: { top_n: 10, scope: 'both' },
   draw: {
     shares_enabled: true, grand_enabled: false, share_value: 1000, trip_share_value: 1000, max_shares: 0,

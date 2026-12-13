@@ -211,6 +211,10 @@ const ERR_PIN_SETUP = 'أنشئ رمزاً سرياً من 4 أرقام.';
 // الرحلات التي يمكن الانضمام إليها (جارية أو قادمة)
 const openTrips = () => ((S.pub && S.pub.trips) || []).filter(t => Date.parse(t.end_at) > nowS());
 const tripOption = (t) => `<option value="${t.id}">${esc(t.name)} — ${fmtDT(t.start_at)}</option>`;
+// الرحلة الوحيدة المفتوحة للتسجيل: الجارية أو أقرب رحلة قادمة
+const nextTrip = () => openTrips().sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at))[0] || null;
+const tripFixed = (t, id) => `<div class="field"><span>رحلتك</span><div class="input" style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:#f6f3ea">
+  <b>${esc(t.name)}</b><span class="small muted">${Date.parse(t.start_at) <= nowS() ? 'جارية الآن' : 'تنطلق ' + fmtDT(t.start_at)}</span></div><input type="hidden" id="${id}" value="${t.id}"></div>`;
 // باصات الرحلة المختارة فقط (باصاتها الخاصة + المشتركة)
 const busOptions = (tid) => {
   const all = (S.pub && S.pub.buses) || [], perTrip = all.some(b => b.trip_id != null);
@@ -224,7 +228,7 @@ function linkTripBus(tripSel, busSel) {
 
 function registerView(ph) {
   const buses = (S.pub && S.pub.buses) || [];
-  const trips = openTrips();
+  const nt = nextTrip();
   const pinOn = S.cfg.login.pin_enabled;
   $('#app').innerHTML = `
     <div class="card">
@@ -236,7 +240,7 @@ function registerView(ph) {
         <div class="field"><span>الجنس</span><div class="seg">
           <label><input type="radio" name="g" value="m"><span>رجل</span></label>
           <label><input type="radio" name="g" value="f"><span>امرأة</span></label></div></div>
-        <label class="field"><span>رحلتك</span><select class="input" id="trip" required>${trips.length === 1 ? '' : '<option value="">اختر رحلتك</option>'}${trips.map(tripOption).join('')}</select></label>
+        ${nt ? tripFixed(nt, 'trip') : '<div class="banner wait">لا توجد رحلة مفتوحة للتسجيل حالياً، ترقّبوا إعلان الرحلة القادمة.</div><input type="hidden" id="trip" value="">'}
         <label class="field"><span>الباص</span><select class="input" id="bus" required></select></label>
         ${pinOn ? pinField({ pin_enabled: true, pin_set: false }) : ''}${rememberField()}
         <div class="err" id="err"></div>
@@ -311,7 +315,7 @@ function renderMain() {
   const cfg = S.cfg, me = S.me || { name: a.name, bus_name: a.bus };
   const ph = phase(); S.phaseKey = ph.key;
   // نعيد بناء الشاشة فقط إذا تغيرت الإعدادات أو الحالة، وإلا نحدّث الأرقام
-  const sig = JSON.stringify([S.status, ph.key, cfg, S.pub && S.pub.results, S.pub && S.pub.rounds, S.pub && S.pub.trips, me.status, (me.trips || []).map(t => t.id + ':' + t.bus_id), (me.requests || []).map(r => r.trip_id + r.status), (me.days || []).length, (me.manual || []).map(m => m.status + m.count), S.prefs, curDay(), S.pub && S.pub.cache && S.pub.cache.trips && S.pub.cache.trips.map(t => t.buses)]);
+  const sig = JSON.stringify([S.status, ph.key, cfg, S.pub && S.pub.results, S.pub && S.pub.rounds, S.pub && S.pub.trips, me.status, (me.trips || []).map(t => t.id + ':' + t.bus_id), (me.requests || []).map(r => r.trip_id + r.status), (me.days || []).length, (me.manual || []).map(m => m.status + m.count), S.prefs, curDay(), S.pub && S.pub.cache && S.pub.cache.trips && S.pub.cache.trips.map(t => [t.buses, t.total, t.participants])]);
   if (sig !== S.viewSig) { S.viewSig = sig; buildMain(a, me); }
   updateNumbers();
 }
@@ -371,6 +375,7 @@ function buildMain(a, me) {
     ${cfg.manual.enabled && ph.open ? manualCard(me) : ''}
     ${d.show_bus_ranking ? busCard(ph) : ''}
     ${d.show_gender ? genderCard(ph) : ''}
+    ${d.show_trip_totals !== false ? tripsTotalCard(ph) : ''}
     ${historyCard()}
     ${rulesCard()}
     <div class="row" style="justify-content:center;margin-top:8px">
@@ -632,6 +637,19 @@ function genderCard(ph) {
     <div><b class="num">${fmt(f.total)}</b><span>النساء (${fmt(f.members)}) · متوسط ${fmt(f.avg)}</span></div></div>
     <p class="small muted center" style="margin:10px 0 0">المتصدر بالمجموع: <b>${lead(m.total, f.total)}</b> · بالمتوسط: <b>${lead(m.avg, f.avg)}</b></p></div>`;
 }
+// مجموع كل رحلة (التي انطلقت) ومجموع الحملة — يظهر لمعتمري كل الرحلات
+function tripsTotalCard(ph) {
+  const list = ((S.pub && S.pub.cache && S.pub.cache.trips) || []).filter(t => Date.parse(t.start_at) <= nowS())
+    .sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at));
+  if (!list.length) return '';
+  const max = Math.max(1, ...list.map(t => t.total)), sum = list.reduce((a, t) => a + (t.total || 0), 0), mine = ph.focus && ph.focus.id;
+  return `<div class="card"><h3>مجموع الرحلات</h3>${list.map(t => `
+    <div class="bar-row"><span>${esc(t.name)} ${t.id === mine ? '<span class="status-chip">رحلتك</span>' : ''}${Date.parse(t.end_at) > nowS() ? ' <span class="status-chip running">جارية</span>' : ''}</span><b class="num">${fmt(t.total)}</b>
+    <div class="progress"><i style="width:${pct(t.total, max)}%"></i></div>
+    <span class="small muted">${fmt(t.participants)} مشارك · المتوسط ${fmt(t.participants ? Math.round(t.total / t.participants) : 0)}</span></div>`).join('')}
+    <div class="row between" style="margin-top:10px;border-top:1px solid #eee5cf;padding-top:10px"><b>مجموع الرحلات</b><b class="num" style="font-size:1.3rem;color:var(--deep)">${fmt(sum)}</b></div></div>`;
+}
+
 // سجل كل رحلة من رحلاتي يوماً بيوم
 function historyCard() {
   const me = S.me || {}, trips = [...(me.trips || [])].sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at));
@@ -652,14 +670,14 @@ function historyCard() {
 function joinCard() {
   const L = S.cfg.login, approval = L.join_approval !== false, reqs = (S.me && S.me.requests) || [];
   if (!approval && !L.self_register) return '';
-  const busy = new Set(reqs.map(r => String(r.trip_id)));
-  const trips = openTrips().filter(t => !busy.has(String(t.id))), buses = (S.pub && S.pub.buses) || [];
+  const busy = new Set(reqs.map(r => String(r.trip_id))), nt = nextTrip();
+  const trips = nt && !busy.has(String(nt.id)) ? [nt] : [], buses = (S.pub && S.pub.buses) || [];
   const status = reqs.map(r => r.status === 'pending'
     ? `<div class="banner wait">طلبك للانضمام إلى «${esc(r.trip)}» بانتظار موافقة المشرف. يُفتح لك العداد تلقائياً بعد الموافقة 🌿</div>`
     : `<div class="banner end">لم يُعتمد طلبك للانضمام إلى «${esc(r.trip)}». للاستفسار تواصل مع المشرف.</div>`).join('');
   const form = !reqs.some(r => r.status === 'pending') && trips.length && buses.length ? `<div class="card soft"><h3>مسافر معنا في رحلة قادمة؟</h3>
     ${approval ? '<p class="small muted" style="margin-top:-4px">أرسل طلب الانضمام، ويُفتح لك العداد بعد موافقة المشرف.</p>' : ''}
-    <form id="f-join"><label class="field"><span>الرحلة</span><select class="input" id="j-trip" required>${trips.length === 1 ? '' : '<option value="">اختر الرحلة</option>'}${trips.map(tripOption).join('')}</select></label>
+    <form id="f-join">${tripFixed(trips[0], 'j-trip')}
     <label class="field"><span>الباص</span><select class="input" id="j-bus" required></select></label>
     <button class="btn block" id="j-go">${approval ? 'إرسال طلب الانضمام' : 'انضم إلى الرحلة'}</button></form></div>` : '';
   return status + form;

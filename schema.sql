@@ -267,7 +267,7 @@ insert into sl_settings(key, value) values
   "speed": {"min_interval_ms": 1500, "daily_cap_enabled": false, "daily_cap": 30000, "max_batch": 2000, "max_offline_hours": 6, "grace_minutes": 60, "batch_seconds": 20, "public_refresh_seconds": 30},
   "review": {"reject_ratio_enabled": true, "reject_ratio_pct": 25, "reject_min_sample": 100, "daily_rate_enabled": false, "daily_rate": 20000, "robotic_enabled": true, "robotic_min_presses": 200, "robotic_stdev_ms": 15},
   "manual": {"enabled": false, "max_per_entry": 1000, "max_per_day": 5000, "require_approval": true, "include_in_totals": true},
-  "display": {"show_bus_ranking": false, "show_gender": false, "show_shares": true, "campaign_goal": 0, "announcement": "", "rules_text": "", "withdrawn_in_total": true},
+  "display": {"show_bus_ranking": false, "show_gender": false, "show_trip_totals": true, "show_shares": true, "campaign_goal": 0, "announcement": "", "rules_text": "", "withdrawn_in_total": true},
   "results": {"top_n": 10, "scope": "both"},
   "draw": {"shares_enabled": true, "share_value": 1000, "trip_share_value": 1000, "max_shares": 0, "min_total": {"on": false, "value": 1000}, "active_days": {"on": false, "days": 2, "day_min": 100}, "exclude_flagged": true, "exclude_inactive": true, "exclude_prev_winners": true, "exclude_top": {"on": false}, "include_manual": true, "custom": []}
 }'::jsonb),
@@ -629,6 +629,12 @@ begin
   return jsonb_build_object('token', sl_new_session(c.id, p_remember, p_ua), 'me', sl_me_json(c.id));
 end $$;
 
+-- الرحلة المفتوحة للتسجيل: الجارية أو أقرب رحلة قادمة (رحلة واحدة فقط)
+create or replace function sl_next_trip() returns bigint
+language sql stable security definer set search_path = public as $$
+  select id from sl_trips where not is_test and end_at > now() order by start_at limit 1;
+$$;
+
 create or replace function sl_register(p_name text, p_phone text, p_gender text, p_bus_id bigint, p_pin text default null,
                                        p_remember boolean default true, p_ua text default null, p_trip_id bigint default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
@@ -638,7 +644,7 @@ begin
   if ph is null then return jsonb_build_object('error', 'invalid_phone'); end if;
   if length(btrim(coalesce(p_name, ''))) < 2 then return jsonb_build_object('error', 'name_required'); end if;
   if p_gender not in ('m', 'f') then return jsonb_build_object('error', 'gender_required'); end if;
-  if not exists (select 1 from sl_trips where id = p_trip_id and not is_test and end_at > now()) then return jsonb_build_object('error', 'trip_required'); end if;
+  if p_trip_id is null or p_trip_id is distinct from sl_next_trip() then return jsonb_build_object('error', 'trip_required'); end if;
   if not exists (select 1 from sl_buses where id = p_bus_id and not is_test and trip_id = p_trip_id) then return jsonb_build_object('error', 'bus_required'); end if;
   if not sl_rate_ok('rg:ip:' || sl_client_ip(), 15, interval '1 hour') then return jsonb_build_object('error', 'rate_limited'); end if;
   if exists (select 1 from sl_contestants where phone = ph) then return jsonb_build_object('error', 'phone_exists'); end if;
@@ -659,7 +665,7 @@ declare cid uuid := sl_session(p_token); cfg jsonb := sl_cfg();
 begin
   if not sl_bool(cfg, '{login,self_register}', true) and not sl_bool(cfg, '{login,join_approval}', true) then
     return jsonb_build_object('error', 'registration_closed'); end if;
-  if not exists (select 1 from sl_trips where id = p_trip_id and not is_test and end_at > now()) then return jsonb_build_object('error', 'trip_required'); end if;
+  if p_trip_id is null or p_trip_id is distinct from sl_next_trip() then return jsonb_build_object('error', 'trip_required'); end if;
   if not exists (select 1 from sl_buses where id = p_bus_id and not is_test and trip_id = p_trip_id) then return jsonb_build_object('error', 'bus_required'); end if;
   if exists (select 1 from sl_trip_members where trip_id = p_trip_id and contestant_id = cid) then
     return jsonb_build_object('ok', true, 'me', sl_me_json(cid)); end if;
