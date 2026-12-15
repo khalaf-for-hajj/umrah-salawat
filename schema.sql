@@ -479,9 +479,13 @@ begin
         select tr.id, tr.name, tr.start_at, tr.end_at,
           (select count(*) from mt where mt.trip_id = tr.id and mt.status = 'active') as participants,
           coalesce((select sum(v) from mt where mt.trip_id = tr.id), 0) as total,
-          coalesce((select jsonb_agg(bx order by bx.total desc) from (
-              select b.id, b.name, count(*) as members, sum(mt.v) as total, round(sum(mt.v)::numeric / count(*)) as avg
-              from mt join sl_buses b on b.id = mt.bus_id where mt.trip_id = tr.id and mt.status = 'active' group by b.id, b.name) bx), '[]'::jsonb) as buses,
+          coalesce((select jsonb_agg(to_jsonb(bx) - 'sort' order by bx.total desc, bx.sort, bx.name) from (
+              -- كل باصات الرحلة حتى لو لم يخترها أحد بعد
+              select b.id, b.name, b.sort, count(mt.contestant_id) as members, coalesce(sum(mt.v), 0) as total,
+                     case when count(mt.contestant_id) > 0 then round(coalesce(sum(mt.v), 0)::numeric / count(mt.contestant_id)) else 0 end as avg
+              from sl_buses b left join mt on mt.bus_id = b.id and mt.trip_id = tr.id and mt.status = 'active'
+              where not b.is_test and (b.trip_id = tr.id or exists (select 1 from mt m2 where m2.bus_id = b.id and m2.trip_id = tr.id and m2.status = 'active'))
+              group by b.id, b.name, b.sort) bx), '[]'::jsonb) as buses,
           (select jsonb_object_agg(g, jsonb_build_object('members', n, 'total', s, 'avg', case when n > 0 then round(s::numeric / n) else 0 end))
              from (select v0.g, count(mt.contestant_id) n, coalesce(sum(mt.v), 0) s
                    from (values ('m'), ('f')) v0(g) left join mt on mt.gender = v0.g and mt.trip_id = tr.id and mt.status = 'active' group by v0.g) gy) as gender
@@ -1105,6 +1109,33 @@ begin
   update sl_buses set trip_id = p_trip where id = p_id;
   perform sl_invalidate_cache();
   perform sl_audit('bus_trip', p_id::text, jsonb_build_object('trip', p_trip), null);
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- إضافة باص واحد (أو طيران أو أي وسيلة) لرحلة باسم حر، ويوضع في آخر ترتيب الرحلة
+create or replace function sl_admin_bus_add(p_trip bigint, p_name text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare nm text := btrim(coalesce(p_name, '')); bid bigint;
+begin
+  perform sl_admin_email();
+  if p_trip is null or not exists (select 1 from sl_trips where id = p_trip) then raise exception 'sl:trip_required'; end if;
+  if nm = '' then raise exception 'sl:name_required'; end if;
+  if exists (select 1 from sl_buses where name = nm and not is_test and trip_id = p_trip) then raise exception 'sl:bus_exists'; end if;
+  insert into sl_buses(name, is_test, sort, trip_id)
+  values (nm, false, coalesce((select max(sort) + 1 from sl_buses where trip_id = p_trip and not is_test), 1), p_trip) returning id into bid;
+  perform sl_invalidate_cache();
+  perform sl_audit('bus_add', bid::text, jsonb_build_object('trip', p_trip, 'name', nm), null);
+  return jsonb_build_object('ok', true, 'id', bid);
+end $$;
+
+-- ترتيب باصات رحلة كما يحدده المشرف (قائمة المعرّفات بالترتيب) — هكذا تظهر للمعتمر عند الاختيار
+create or replace function sl_admin_bus_order(p_ids jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform sl_admin_email();
+  update sl_buses b set sort = x.ord from (select (v #>> '{}')::bigint id, ord from jsonb_array_elements(p_ids) with ordinality t(v, ord)) x
+  where b.id = x.id;
+  perform sl_invalidate_cache();
   return jsonb_build_object('ok', true);
 end $$;
 
@@ -1782,10 +1813,14 @@ begin
         'gender', (select jsonb_object_agg(g, jsonb_build_object('members', n, 'total', s, 'avg', case when n > 0 then round(s::numeric / n) else 0 end))
                    from (select v0.g, count(mt.id) n, coalesce(sum(mt.v), 0) s from (values ('m'), ('f')) v0(g)
                          left join mt on mt.gender = v0.g and mt.status = 'active' group by v0.g) x),
-        'buses', coalesce((select jsonb_agg(x order by x.total desc) from (
-            select b.name, count(*) members, sum(mt.v) total, round(sum(mt.v)::numeric / count(*)) avg,
+        'buses', coalesce((select jsonb_agg(to_jsonb(x) - 'sort' order by x.total desc, x.sort, x.name) from (
+            -- كل باصات الرحلة حتى لو لم يخترها أحد بعد
+            select b.name, b.sort, count(mt.id) members, coalesce(sum(mt.v), 0) total,
+                   case when count(mt.id) > 0 then round(coalesce(sum(mt.v), 0)::numeric / count(mt.id)) else 0 end avg,
                    coalesce(sum(mt.v) filter (where mt.gender = 'm'), 0) m, coalesce(sum(mt.v) filter (where mt.gender = 'f'), 0) f
-            from mt join sl_buses b on b.id = mt.bus_id where mt.status = 'active' group by b.name) x), '[]'::jsonb),
+            from sl_buses b left join mt on mt.bus_id = b.id and mt.status = 'active'
+            where not b.is_test and (b.trip_id = tr.id or b.id in (select bus_id from mt where status = 'active' and bus_id is not null))
+            group by b.id, b.name, b.sort) x), '[]'::jsonb),
         'days', coalesce((select jsonb_agg(x order by x.d) from (
             select _md.day_date d, sum(_md.v) total, coalesce(sum(_md.v) filter (where mt.gender = 'm'), 0) m,
                    coalesce(sum(_md.v) filter (where mt.gender = 'f'), 0) f, count(*) filter (where _md.v > 0) active
@@ -1923,7 +1958,7 @@ grant execute on function sl_admin_whoami(), sl_admin_dump(boolean), sl_admin_co
   sl_draw_preview(text, boolean, bigint, boolean), sl_run_draw(text, int, text, boolean, bigint, boolean), sl_round_entries(bigint), sl_cancel_draw(bigint, text),
   sl_replace_winner(bigint, text), sl_admin_winner_mark(bigint, text, boolean),
   sl_admin_simulate(), sl_admin_delete_test(), sl_admin_reset(jsonb), sl_admin_trip_requests(), sl_admin_trip_request(bigint, text, bigint),
-  sl_admin_bus_range(bigint, text, int, int), sl_admin_bus_trip(bigint, bigint)
+  sl_admin_bus_range(bigint, text, int, int), sl_admin_bus_trip(bigint, bigint), sl_admin_bus_add(bigint, text), sl_admin_bus_order(jsonb)
   to authenticated;
 
 -- تحديث مخطط واجهة PostgREST
